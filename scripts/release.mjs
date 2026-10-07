@@ -1,4 +1,8 @@
-// `npm run release [-- --notes "What changed"] [-- --skip-tests]`
+// `npm run release -- --summary "Faster loading" [--summary "..."] [--notes "Full notes"] [--skip-tests]`
+//
+// --summary (one per bullet, required): the few things users will notice,
+// shown in the app's update prompt with a link to the full notes. --notes: the
+// full notes on the GitHub release (default: the commit subjects).
 //
 // Builds a signed installer for the current commit and publishes it as a
 // GitHub release, so installed apps get the update prompt. Needs the GitHub
@@ -10,9 +14,11 @@ import { join } from "node:path";
 import {
   assetUrl,
   builtInstallerName,
+  inAppNotes,
   installerAssetName,
   latestJson,
   notesFromSubjects,
+  releasePageUrl,
   releaseRepo,
   tagFor,
 } from "./release-lib.mjs";
@@ -33,6 +39,10 @@ function argValue(name) {
   return i === -1 ? undefined : process.argv[i + 1];
 }
 
+function argValues(name) {
+  return process.argv.flatMap((a, i) => (a === name && i + 1 < process.argv.length ? [process.argv[i + 1]] : []));
+}
+
 const config = tauriConfig();
 const repo = (() => {
   try {
@@ -51,12 +61,18 @@ const version = currentVersion();
 const tag = tagFor(version);
 if (git("tag", "--list", tag)) fail(`${tag} was already released. Make a commit first.`);
 
+const summary = argValues("--summary");
+if (!summary.some((s) => s.trim())) {
+  fail('add --summary "..." (one per bullet): the few things users will notice, for the in-app update prompt.');
+}
+const appNotes = inAppNotes(summary, releasePageUrl(repo, version));
+
 const lastTag = git("tag", "--list", "v*", "--sort=-v:refname").split("\n")[0];
 const notes =
   argValue("--notes") ??
   notesFromSubjects(git("log", "--format=%s", lastTag ? `${lastTag}..HEAD` : "-20").split("\n"));
 
-console.log(`Releasing Make Tools ${version} to ${repo}\n\n${notes}\n`);
+console.log(`Releasing Make Tools ${version} to ${repo}\n\nIn the app:\n${appNotes}\n\nOn GitHub:\n${notes}\n`);
 
 if (!process.argv.includes("--skip-tests")) run("npm", ["test"]);
 
@@ -82,7 +98,7 @@ writeFileSync(
   join(outDir, "latest.json"),
   latestJson({
     version,
-    notes,
+    notes: appNotes,
     pubDate: new Date().toISOString(),
     signature: readFileSync(`${built}.sig`, "utf8"),
     url: assetUrl(repo, version, assetName),

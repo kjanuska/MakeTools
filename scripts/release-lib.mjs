@@ -47,6 +47,24 @@ export function notesFromSubjects(subjects) {
   return lines.length ? lines.map((s) => `- ${s}`).join("\n") : "Small fixes.";
 }
 
+/** The GitHub page with a release's full notes. */
+export function releasePageUrl(repo, version) {
+  return `https://github.com/${repo}/releases/tag/${tagFor(version)}`;
+}
+
+/** The line the app turns into a "Full release notes" link (src/lib/updater.ts). */
+export const FULL_NOTES_PREFIX = "Full release notes: ";
+
+/**
+ * The short notes shown in the app's update prompt: a few bullets about what
+ * users will notice, then a link to the full notes on GitHub.
+ */
+export function inAppNotes(summary, pageUrl) {
+  const lines = summary.map((s) => s.trim().replace(/^[-*]\s*/, "")).filter(Boolean);
+  if (!lines.length) throw new Error("the in-app summary is empty");
+  return `${lines.map((s) => `- ${s}`).join("\n")}\n\n${FULL_NOTES_PREFIX}${pageUrl}`;
+}
+
 /** The latest.json the app's updater reads. */
 export function latestJson({ version, notes, pubDate, signature, url }) {
   return (

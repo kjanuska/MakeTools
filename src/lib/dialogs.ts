@@ -41,11 +41,12 @@ export function confirmAction(text: string, title: string): Promise<boolean> {
 }
 
 /** "Update now" / "Later". True for Update now. */
-export function askUpdateNow(text: string): Promise<boolean> {
+export function askUpdateNow(text: string, notesUrl?: string | null): Promise<boolean> {
   return showDialog({
     title: "Update available",
     text,
     kind: "info",
+    link: notesUrl ? { label: "Full release notes", url: notesUrl } : undefined,
     buttons: [
       { label: "Update now", value: true, primary: true },
       { label: "Later", value: false },

@@ -47,7 +47,7 @@ export function useUpdater(beforeInstall: () => Promise<boolean>) {
   async function offer(update: AvailableUpdate) {
     pending.current = update;
     setStatus({ kind: "available", version: update.version });
-    if (await askUpdateNow(updatePrompt(versionRef.current, update))) await install(update);
+    if (await askUpdateNow(updatePrompt(versionRef.current, update), update.notesUrl)) await install(update);
   }
 
   /** `quiet`: a failed check (e.g. offline) isn't worth mentioning on start. */

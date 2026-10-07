@@ -5,7 +5,9 @@ import {
   builtInstallerName,
   installerAssetName,
   latestJson,
+  inAppNotes,
   notesFromSubjects,
+  releasePageUrl,
   releaseRepo,
   tagFor,
 } from "./release-lib.mjs";
@@ -92,6 +94,32 @@ describe("notesFromSubjects", () => {
 
   it("has a fallback when there are no commits", () => {
     expect(notesFromSubjects([""])).toBe("Small fixes.");
+  });
+});
+
+describe("releasePageUrl", () => {
+  it("links the release's tag page", () => {
+    expect(releasePageUrl("a/b", "0.1.90")).toBe("https://github.com/a/b/releases/tag/v0.1.90");
+  });
+});
+
+describe("inAppNotes", () => {
+  const url = "https://github.com/a/b/releases/tag/v0.1.90";
+
+  it("lists the summary as bullets and ends with the full-notes link", () => {
+    expect(inAppNotes(["Faster loading", "New icon"], url)).toBe(
+      `- Faster loading\n- New icon\n\nFull release notes: ${url}`,
+    );
+  });
+
+  it("doesn't double bullets and drops blanks", () => {
+    expect(inAppNotes(["- Faster loading", " * New icon ", "  "], url)).toBe(
+      `- Faster loading\n- New icon\n\nFull release notes: ${url}`,
+    );
+  });
+
+  it("refuses an empty summary", () => {
+    expect(() => inAppNotes([" "], url)).toThrow("empty");
   });
 });
 

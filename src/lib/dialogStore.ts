@@ -16,6 +16,8 @@ export interface DialogSpec<T> {
   text: string;
   kind: DialogKind;
   buttons: DialogButton<T>[];
+  /** A link under the text, opened in the browser without closing the dialog. */
+  link?: { label: string; url: string };
   /** Picked by Escape. */
   cancelValue: T;
 }

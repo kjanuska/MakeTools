@@ -8,7 +8,7 @@ The version is `major.minor.<commit count>`, for example `0.1.72`. `major.minor`
 - The `version` in `package.json` and `Cargo.toml` isn't used.
 
 ## How clients get updates
-- On start, the app fetches `latest.json` from the updater endpoint in `tauri.conf.json` (`plugins.updater.endpoints`). If that version is newer, it asks "Update now / Later" and shows the release notes.
+- On start, the app fetches `latest.json` from the updater endpoint in `tauri.conf.json` (`plugins.updater.endpoints`). If that version is newer, it asks "Update now / Later" and shows the short in-app notes with a link to the full ones.
 - Update now first goes through the usual Save all / Discard / Cancel prompt for unsaved changes (Cancel postpones the update). It then downloads the installer, checks its signature, installs it and restarts.
 - Later keeps an "Update to X" button in Settings → Updates. That section also has "Check for updates".
 - A failed check on start (for example when offline) is silent. A manual check shows the error.
@@ -22,10 +22,15 @@ The version is `major.minor.<commit count>`, for example `0.1.72`. `major.minor`
 
 ## Publishing a release
 ```
-npm run release
-npm run release -- --notes "Fixed the proxy shuffle"
-npm run release -- --skip-tests
+npm run release -- --summary "Big files open much faster" --summary "New app icon"
+npm run release -- --summary "..." --notes "Full notes for GitHub"
+npm run release -- --summary "..." --skip-tests
 ```
+
+There are two sets of notes:
+- **In the app** (`--summary`, required, one per bullet): a few short bullets about what users will see or feel, like "Big files open much faster". No technical details, no filler. The update prompt shows them, followed by a "Full release notes" link that opens the GitHub release in the browser (`tauri-plugin-opener`, allowed for `https://github.com/*` only). Apps from before 0.1.86 show the link as plain text.
+- **On GitHub** (`--notes`, optional): the full, detailed notes. Without `--notes`, they're the commit subjects since the last release tag.
+
 The script:
 1. Refuses if there are uncommitted changes, or if this version was already released.
 2. Runs `npm test`.
@@ -34,4 +39,4 @@ The script:
 5. Creates the GitHub release `v<version>` with both files.
 6. Tags the commit locally.
 
-Without `--notes`, the notes are the commit subjects since the last release tag. The files are staged in `src-tauri/target/release/upload/`. The pure parts (version, names, `latest.json`) are in `scripts/release-lib.mjs` and are tested in `scripts/release-lib.test.mjs`.
+The files are staged in `src-tauri/target/release/upload/`. The pure parts (version, names, `latest.json`) are in `scripts/release-lib.mjs` and are tested in `scripts/release-lib.test.mjs`.

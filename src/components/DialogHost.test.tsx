@@ -2,9 +2,11 @@ import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { askSaveDiscardCancel, askUpdateNow, confirmAction, showMessage } from "../lib/dialogs";
 import { currentDialog, closeDialog } from "../lib/dialogStore";
+import { openUrl } from "@tauri-apps/plugin-opener";
 import { DialogHost } from "./DialogHost";
 
 vi.mock("@tauri-apps/plugin-dialog", () => ({ open: vi.fn() }));
+vi.mock("@tauri-apps/plugin-opener", () => ({ openUrl: vi.fn(async () => {}) }));
 
 function setup() {
   const onAppKey = vi.fn();
@@ -99,6 +101,31 @@ describe("DialogHost", () => {
     const { answer: q } = await start(() => askUpdateNow("Version 0.1.5 is out."));
     await act(async () => fireEvent.click(button("Update now")));
     await expect(q).resolves.toBe(true);
+  });
+
+  it("askUpdateNow links the full release notes without closing", async () => {
+    setup();
+    const url = "https://github.com/a/b/releases/tag/v0.1.5";
+    const { answer: p } = await start(() => askUpdateNow("Version 0.1.5 is out.", url));
+    const link = screen.getByRole("link", { name: "Full release notes" });
+    await act(async () => fireEvent.click(link));
+    expect(openUrl).toHaveBeenCalledWith(url);
+    expect(currentDialog()).not.toBeNull();
+    // Tab reaches the link as well as the buttons.
+    expect(document.activeElement).toBe(button("Update now"));
+    key("Tab");
+    key("Tab");
+    expect(document.activeElement).toBe(link);
+    await act(async () => fireEvent.click(button("Later")));
+    await expect(p).resolves.toBe(false);
+  });
+
+  it("askUpdateNow has no link without a URL", async () => {
+    setup();
+    const { answer: p } = await start(() => askUpdateNow("Version 0.1.5 is out.", null));
+    expect(screen.queryByRole("link")).toBeNull();
+    await act(async () => fireEvent.click(button("Later")));
+    await p;
   });
 
   it("showMessage has one OK button", async () => {

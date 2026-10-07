@@ -11,7 +11,7 @@ vi.mock("../lib/dialogs", () => ({ askUpdateNow: vi.fn(), showMessage: vi.fn(asy
 type Install = AvailableUpdate["install"];
 
 function update(install = vi.fn<Install>(async () => {})): AvailableUpdate & { install: typeof install } {
-  return { version: "0.1.80", notes: "- Fix A", install };
+  return { version: "0.1.80", notes: "- Fix A", notesUrl: "https://github.com/a/b/releases/tag/v0.1.80", install };
 }
 
 function Harness({ beforeInstall }: { beforeInstall: () => Promise<boolean> }) {
@@ -70,7 +70,7 @@ describe("useUpdater", () => {
     const beforeInstall = vi.fn(async () => true);
     render(<Harness beforeInstall={beforeInstall} />);
     await waitFor(() => expect(u.install).toHaveBeenCalled());
-    expect(askUpdateNow).toHaveBeenCalledWith(updatePrompt("0.1.72", u));
+    expect(askUpdateNow).toHaveBeenCalledWith(updatePrompt("0.1.72", u), u.notesUrl);
     expect(beforeInstall).toHaveBeenCalledTimes(1);
   });
 

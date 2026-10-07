@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { relaunch } from "@tauri-apps/plugin-process";
 import { check } from "@tauri-apps/plugin-updater";
-import { findUpdate } from "./updater";
+import { findUpdate, splitNotes } from "./updater";
 
 vi.mock("@tauri-apps/plugin-updater", () => ({ check: vi.fn() }));
 vi.mock("@tauri-apps/plugin-process", () => ({ relaunch: vi.fn(async () => {}) }));
@@ -37,7 +37,18 @@ describe("findUpdate", () => {
 
   it("has empty notes when the release has none", async () => {
     vi.mocked(check).mockResolvedValue(fakeUpdate([]) as never);
-    expect((await findUpdate())?.notes).toBe("");
+    const u = await findUpdate();
+    expect(u?.notes).toBe("");
+    expect(u?.notesUrl).toBeNull();
+  });
+
+  it("splits off the full-notes link", async () => {
+    vi.mocked(check).mockResolvedValue(
+      fakeUpdate([], "- Faster loading\n\nFull release notes: https://github.com/a/b/releases/tag/v0.1.80") as never,
+    );
+    const u = await findUpdate();
+    expect(u?.notes).toBe("- Faster loading");
+    expect(u?.notesUrl).toBe("https://github.com/a/b/releases/tag/v0.1.80");
   });
 
   it("lets a failed check throw", async () => {
@@ -76,5 +87,30 @@ describe("install", () => {
     vi.mocked(check).mockResolvedValue(update as never);
     await expect((await findUpdate())!.install(() => {})).rejects.toThrow("bad signature");
     expect(relaunch).not.toHaveBeenCalled();
+  });
+});
+
+describe("splitNotes", () => {
+  const url = "https://github.com/a/b/releases/tag/v0.1.80";
+
+  it("takes the link from the last line only", () => {
+    expect(splitNotes(`- A\n- B\n\nFull release notes: ${url}\n`)).toEqual({ notes: "- A\n- B", notesUrl: url });
+    expect(splitNotes(`Full release notes: ${url}\n- A`)).toEqual({
+      notes: `Full release notes: ${url}\n- A`,
+      notesUrl: null,
+    });
+  });
+
+  it("works when the link is all there is", () => {
+    expect(splitNotes(`Full release notes: ${url}`)).toEqual({ notes: "", notesUrl: url });
+  });
+
+  it("leaves old notes and non-GitHub links as plain text", () => {
+    expect(splitNotes("- Fix A")).toEqual({ notes: "- Fix A", notesUrl: null });
+    expect(splitNotes("Full release notes: https://example.com/x")).toEqual({
+      notes: "Full release notes: https://example.com/x",
+      notesUrl: null,
+    });
+    expect(splitNotes(undefined)).toEqual({ notes: "", notesUrl: null });
   });
 });
