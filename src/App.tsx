@@ -301,6 +301,7 @@ export default function App() {
     selectedPath: selected?.path ?? null,
     onSelectedChanged: setSelected,
     onFilesChanged: () => setListVersion((v) => v + 1),
+    onCreated: (file) => openFile(file),
   });
 
   function selectModule(id: ModuleId) {
@@ -563,6 +564,8 @@ export default function App() {
         onRefresh={() => setListVersion((v) => v + 1)}
         menuFor={fileMenu.menuFor}
         renaming={fileMenu.renaming}
+        onNew={root ? fileMenu.startNew : undefined}
+        creating={fileMenu.creating}
         count={fileCount}
         marker={
           mod.id === "proxies"

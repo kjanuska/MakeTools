@@ -1,14 +1,13 @@
 // Task builder (spec: docs/modules/tasks.md, "3b"): profile groups with task
-// counts, inputs with a %, and a % split of values for each other field
-// (shared by every input unless an input overrides it). Next to it are the
-// task counts it gives, compared with the file as it is now.
+// counts, inputs with a %, and for each input a % split of values for each
+// other field (in a panel under the input that opens and collapses). Next to
+// it are the task counts it gives, compared with the file as it is now.
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { Cell } from "../../components/table/cells";
 import type { CellType, TableUI } from "../../components/table/types";
 import { TASK_COL as C, TASK_FIELDS } from "../../lib/formats/tasks";
 import { MODE_PARTS, splitMode } from "../../lib/rules/tasks";
-import { ACTIONS, useShortcutsRef } from "../../lib/shortcuts";
 import { BreakdownView } from "./BreakdownView";
 import "./tasks.css";
 import {
@@ -16,6 +15,7 @@ import {
   evenCounts,
   FIELD_LABELS,
   generateRows,
+  newInput,
   planErrors,
   planTotal,
   SPLIT_FIELDS,
@@ -35,18 +35,27 @@ const BUILDER_CELLS: Partial<Record<SplitField, CellType<TaskContext>>> = {
   delay: { kind: "spin", min: 0, step: 100 },
 };
 
+/** The builder's state, for the file's Save button. */
+export interface BuildDraft {
+  /** The plan differs from the one it started from. */
+  edited: boolean;
+  plan: BuildPlan;
+  /** The rows the plan gives; null while it has problems. */
+  rows: string[][] | null;
+  /** The rows give different counts than the file has now. */
+  changed: boolean;
+}
+
 interface Props {
   initial: BuildPlan;
-  /** Where to put Apply to file / Reset to file (the file's sticky header); inline if none. */
+  /** Where to put the problems link and the note on what Save does (the file's sticky header); inline if none. */
   actionsSlot?: HTMLElement | null;
   ctx: TaskContext;
   ui: TableUI<TaskContext>;
   /** The file's counts now. */
   before: Breakdown;
-  /** The generated rows, and the plan they came from. */
-  onApply: (rows: string[][], plan: BuildPlan) => void;
-  /** Start again from the file's counts. */
-  onReset: () => void;
+  /** Called whenever the plan or what it gives changes. */
+  onDraft?: (draft: BuildDraft) => void;
 }
 
 /** Short explanations shown under each split's name. */
@@ -137,9 +146,16 @@ function PercentList<T extends { percent: number }>({
   newItem: () => T;
   /** The item's own fields, before its %. */
   renderItem: (item: T, i: number, set: (part: Partial<T>) => void) => ReactNode;
-  /** Shown under an item's row, e.g. its own splits. */
-  renderAfter?: (item: T, i: number, set: (part: Partial<T>) => void) => ReactNode;
+  /** Shown under an item's row, e.g. its own splits. `added`: the row was added after the list was first drawn. */
+  renderAfter?: (item: T, i: number, set: (part: Partial<T>) => void, added: boolean) => ReactNode;
 }) {
+  // A key per row that stays with it when rows above are removed, so state
+  // under a row (e.g. whether its splits are open) stays with it too.
+  const keys = useRef<{ next: number; ids: number[]; first: number }>(null!);
+  if (!keys.current) keys.current = { next: items.length, ids: items.map((_, i) => i), first: items.length };
+  const k = keys.current;
+  while (k.ids.length < items.length) k.ids.push(k.next++);
+  if (k.ids.length > items.length) k.ids.length = items.length;
   const [even, setEven] = useState(() => isEven(items.map((x) => x.percent)));
   /**
    * Each row's % from before "Distribute evenly" was ticked, put back when it's
@@ -153,7 +169,7 @@ function PercentList<T extends { percent: number }>({
   return (
     <div className="percent-list" role="group" aria-label={label}>
       {items.map((item, i) => (
-        <div className="percent-item" key={i}>
+        <div className="percent-item" key={k.ids[i]}>
           <div className="split-row">
             {renderItem(item, i, setAt(i))}
             <NumberInput
@@ -170,13 +186,14 @@ function PercentList<T extends { percent: number }>({
               disabled={items.length === 1}
               onClick={() => {
                 setSaved((s) => s && s.filter((_, j) => j !== i));
+                k.ids.splice(i, 1);
                 onChange(spread(items.filter((_, j) => j !== i)));
               }}
             >
               ×
             </button>
           </div>
-          {renderAfter?.(item, i, setAt(i))}
+          {renderAfter?.(item, i, setAt(i), k.ids[i] >= k.first)}
         </div>
       ))}
       <button
@@ -263,135 +280,69 @@ function SplitCard({ field, extra, children }: { field: SplitField; extra?: Reac
   );
 }
 
-/** A split shown read-only, e.g. the default an input uses. */
-function SplitSummary({ split, label }: { split: Split; label: string }) {
-  return (
-    <table className="split-summary" aria-label={label}>
-      <tbody>
-        {split.map((p, i) => (
-          <tr key={i}>
-            <th scope="row">{p.value === "" ? <span className="muted">(empty)</span> : p.value}</th>
-            <td className="num">{Number.isFinite(p.percent) ? `${round2(p.percent)}%` : "?"}</td>
-          </tr>
-        ))}
-      </tbody>
-    </table>
-  );
+/** A split in a few words, e.g. "isp 50%, dc 50%" (just the value when it has all of it). */
+function briefSplit(split: Split): string {
+  const name = (v: string) => (v === "" ? "(empty)" : v);
+  if (split.length === 1) return name(split[0].value);
+  return split.map((p) => `${name(p.value)} ${Number.isFinite(p.percent) ? round2(p.percent) : "?"}%`).join(", ");
 }
 
 /**
- * Dialog with one input's splits, laid out like "Splits for every input".
- * Each field uses the default until "Custom for this input" is ticked. Edits
- * apply as they're made; Cancel (or Escape) puts back what was there when it
- * opened.
+ * One input's splits, under its row: a line that opens and collapses them
+ * (collapsed, it sums them up), and a card per field.
  */
-function InputSplitsDialog({
+function InputSplits({
   input,
   index,
-  defaults,
   ctx,
   typeOf,
+  defaultOpen,
   onChange,
-  onDone,
-  onCancel,
 }: {
   input: InputPlan;
   index: number;
-  defaults: BuildPlan["defaults"];
   ctx: TaskContext;
   typeOf: (f: SplitField) => CellType<TaskContext>;
-  onChange: (overrides: InputPlan["overrides"]) => void;
-  onDone: () => void;
-  onCancel: () => void;
+  defaultOpen: boolean;
+  onChange: (splits: InputPlan["splits"]) => void;
 }) {
-  const boxRef = useRef<HTMLDivElement>(null);
-  // While open, the app's shortcuts (save, back…) don't act behind the dialog:
-  // it handles every action itself, as a no-op, so lower views never get them.
-  const noShortcuts = useRef(Object.fromEntries(ACTIONS.map((a) => [a.id, () => {}])));
-  useShortcutsRef(noShortcuts);
-
-  useEffect(() => {
-    const opener = document.activeElement as HTMLElement | null;
-    boxRef.current?.focus();
-    return () => opener?.focus?.();
-  }, []);
-
+  const [open, setOpen] = useState(defaultOpen);
   const name = input.input.trim() ? `"${input.input.trim()}"` : `input ${index + 1}`;
-  const titleId = `input-splits-title-${index}`;
-
+  const brief = SPLIT_FIELDS.map((f) => `${FIELD_LABELS[f]}: ${briefSplit(input.splits[f])}`).join(" · ");
   return (
-    <div className="modal-backdrop">
-      <div
-        className="modal"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={titleId}
-        tabIndex={-1}
-        ref={boxRef}
-        onKeyDown={(e) => {
-          if (e.key === "Escape") {
-            e.stopPropagation();
-            onCancel();
-          }
-        }}
+    <div className="input-splits">
+      <button
+        className="input-splits-toggle"
+        aria-expanded={open}
+        aria-label={`Splits for input ${index + 1}`}
+        onClick={() => setOpen((o) => !o)}
       >
-        <div className="modal-head">
-          <h3 id={titleId}>Splits for {name}</h3>
-          <p className="muted">
-            Each field uses the split for every input unless you make it custom for this input.
-          </p>
-        </div>
-        <div className="modal-body builder-splits">
-          {SPLIT_FIELDS.map((f) => {
-            const own = input.overrides[f];
-            const label = FIELD_LABELS[f];
-            return (
-              <SplitCard
-                key={f}
+        <span className="caret" aria-hidden="true">
+          {open ? "▾" : "▸"}
+        </span>
+        <span>Splits for {name}</span>
+        {!open && (
+          <span className="muted input-splits-brief" title={brief}>
+            {brief}
+          </span>
+        )}
+      </button>
+      {open && (
+        <div className="builder-splits">
+          {SPLIT_FIELDS.map((f) => (
+            <SplitCard key={f} field={f}>
+              <SplitEditor
                 field={f}
-                extra={
-                  <label className="custom-toggle">
-                    <input
-                      type="checkbox"
-                      aria-label={`Custom ${label} split`}
-                      checked={!!own}
-                      onChange={(e) => {
-                        const overrides = { ...input.overrides };
-                        if (e.target.checked) overrides[f] = defaults[f].map((p) => ({ ...p }));
-                        else delete overrides[f];
-                        onChange(overrides);
-                      }}
-                    />{" "}
-                    Custom for this input
-                  </label>
-                }
-              >
-                {own ? (
-                  <SplitEditor
-                    field={f}
-                    split={own}
-                    ctx={ctx}
-                    type={typeOf(f)}
-                    label={`${label} for input ${index + 1}`}
-                    onChange={(s) => onChange({ ...input.overrides, [f]: s })}
-                  />
-                ) : (
-                  <>
-                    <p className="muted uses-default">Uses the split for every input:</p>
-                    <SplitSummary split={defaults[f]} label={`${label} (all inputs), used by input ${index + 1}`} />
-                  </>
-                )}
-              </SplitCard>
-            );
-          })}
+                split={input.splits[f]}
+                ctx={ctx}
+                type={typeOf(f)}
+                label={`${FIELD_LABELS[f]} for input ${index + 1}`}
+                onChange={(sp) => onChange({ ...input.splits, [f]: sp })}
+              />
+            </SplitCard>
+          ))}
         </div>
-        <div className="modal-foot">
-          <button className="primary" onClick={onDone}>
-            Done
-          </button>
-          <button onClick={onCancel}>Cancel</button>
-        </div>
-      </div>
+      )}
     </div>
   );
 }
@@ -485,12 +436,10 @@ function GroupEditor({
   );
 }
 
-export function TaskBuilder({ initial, actionsSlot, ctx, ui, before, onApply, onReset }: Props) {
+export function TaskBuilder({ initial, actionsSlot, ctx, ui, before, onDraft }: Props) {
   const [plan, setPlan] = useState<BuildPlan>(initial);
-  /** The input whose splits are open in the dialog, and its overrides when it opened (for Cancel). */
-  const [editing, setEditing] = useState<{ k: number; saved: InputPlan["overrides"] } | null>(null);
-  const setOverrides = (k: number, overrides: InputPlan["overrides"]) =>
-    setPlan((p) => ({ ...p, inputs: p.inputs.map((x, j) => (j === k ? { ...x, overrides } : x)) }));
+  const setSplits = (k: number, splits: InputPlan["splits"]) =>
+    setPlan((p) => ({ ...p, inputs: p.inputs.map((x, j) => (j === k ? { ...x, splits } : x)) }));
 
   const errors = useMemo(() => planErrors(plan, ctx), [plan, ctx]);
   const rows = useMemo(() => (errors.length ? null : generateRows(plan)), [plan, errors]);
@@ -506,15 +455,16 @@ export function TaskBuilder({ initial, actionsSlot, ctx, ui, before, onApply, on
   const total = planTotal(plan);
   const changed = !!after && JSON.stringify(after) !== JSON.stringify(before);
   const problemsRef = useRef<HTMLUListElement>(null);
+  const edited = plan !== initial;
+
+  const onDraftRef = useRef(onDraft);
+  onDraftRef.current = onDraft;
+  useEffect(() => {
+    onDraftRef.current?.({ edited, plan, rows, changed });
+  }, [edited, plan, rows, changed]);
 
   const actions = (
     <>
-      <button className="primary" disabled={!rows || !changed} onClick={() => rows && onApply(rows, plan)}>
-        Apply to file
-      </button>
-      <button disabled={plan === initial} onClick={onReset}>
-        Reset to file
-      </button>
       {errors.length > 0 ? (
         <button
           className="link error"
@@ -526,8 +476,7 @@ export function TaskBuilder({ initial, actionsSlot, ctx, ui, before, onApply, on
         rows &&
         changed && (
           <span className="muted builder-note">
-            Replaces every task row with {plural(rows.length, "generated row", "generated rows")}. Nothing is written
-            until you save.
+            Save replaces every task row with {plural(rows.length, "generated row", "generated rows")}.
           </span>
         )
       )}
@@ -575,74 +524,40 @@ export function TaskBuilder({ initial, actionsSlot, ctx, ui, before, onApply, on
           <h3>
             <span className="step">2</span> Inputs
           </h3>
-          <p className="muted">What share of the total tasks each input gets.</p>
+          <p className="muted">What share of the total tasks each input gets, and how each input's tasks are split.</p>
           <div className="builder-card input-card">
             <PercentList<InputPlan>
               items={plan.inputs}
               label="Input"
               onChange={(inputs) => setPlan((p) => ({ ...p, inputs }))}
-              newItem={() => ({ input: "", percent: 0, overrides: {} })}
-              renderItem={(input, k, set) => {
-                const custom = SPLIT_FIELDS.filter((f) => input.overrides[f]).map((f) => FIELD_LABELS[f]);
-                return (
-                  <>
-                    <input
-                      aria-label={`Input ${k + 1}`}
-                      className="input-text"
-                      placeholder="keywords, variant or SKU"
-                      value={input.input}
-                      spellCheck={false}
-                      onChange={(e) => set({ input: e.target.value })}
-                    />
-                    <button aria-haspopup="dialog" onClick={() => setEditing({ k, saved: input.overrides })}>
-                      {custom.length ? `Custom: ${custom.join(", ")}` : "Custom splits…"}
-                    </button>
-                  </>
-                );
-              }}
-            />
-          </div>
-        </section>
-
-        <section>
-          <h3>
-            <span className="step">3</span> Splits for every input
-          </h3>
-          <p className="muted">Each input's tasks are split like this, unless the input has a custom split.</p>
-          <div className="builder-splits">
-            {SPLIT_FIELDS.map((f) => (
-              <SplitCard key={f} field={f}>
-                <SplitEditor
-                  field={f}
-                  split={plan.defaults[f]}
-                  ctx={ctx}
-                  type={typeOf(f)}
-                  label={`${FIELD_LABELS[f]} (all inputs)`}
-                  onChange={(s) => setPlan((p) => ({ ...p, defaults: { ...p.defaults, [f]: s } }))}
+              newItem={() => newInput(plan.inputs[plan.inputs.length - 1])}
+              renderItem={(input, k, set) => (
+                <input
+                  aria-label={`Input ${k + 1}`}
+                  className="input-text"
+                  placeholder="keywords, variant or SKU"
+                  value={input.input}
+                  spellCheck={false}
+                  onChange={(e) => set({ input: e.target.value })}
                 />
-              </SplitCard>
-            ))}
+              )}
+              renderAfter={(input, k, _set, added) => (
+                <InputSplits
+                  input={input}
+                  index={k}
+                  ctx={ctx}
+                  typeOf={typeOf}
+                  // A new input opens to be filled in; a lone input is open from the start.
+                  defaultOpen={added || initial.inputs.length === 1}
+                  onChange={(splits) => setSplits(k, splits)}
+                />
+              )}
+            />
           </div>
         </section>
 
         {actionsSlot ? createPortal(actions, actionsSlot) : <div className="toolbar builder-actions">{actions}</div>}
       </div>
-
-      {editing && plan.inputs[editing.k] && (
-        <InputSplitsDialog
-          input={plan.inputs[editing.k]}
-          index={editing.k}
-          defaults={plan.defaults}
-          ctx={ctx}
-          typeOf={typeOf}
-          onChange={(overrides) => setOverrides(editing.k, overrides)}
-          onDone={() => setEditing(null)}
-          onCancel={() => {
-            setOverrides(editing.k, editing.saved);
-            setEditing(null);
-          }}
-        />
-      )}
 
       <section className="task-counts">
         <h3>Tasks</h3>

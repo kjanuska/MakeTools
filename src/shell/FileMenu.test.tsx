@@ -414,3 +414,97 @@ describe("other modules", () => {
     await waitFor(() => expect(disk.get(`${ROOT}\\account\\example copy.txt`)).toBe(text));
   });
 });
+
+describe("New button", () => {
+  async function show(module: string) {
+    render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: module }));
+    await files().findByRole("button", { name: "New" });
+  }
+
+  async function create(name: string) {
+    fireEvent.click(files().getByRole("button", { name: "New" }));
+    const input = await files().findByRole("textbox", { name: "Name of the new file" });
+    fireEvent.change(input, { target: { value: name } });
+    fireEvent.keyDown(input, { key: "Enter" });
+  }
+
+  it("sits next to Refresh in every module", async () => {
+    backend({});
+    render(<App />);
+    for (const m of ["Accounts", "Profiles", "Proxies", "Tasks"]) {
+      fireEvent.click(await screen.findByRole("button", { name: m }));
+      const head = files().getByRole("button", { name: "Refresh" }).parentElement!;
+      expect(within(head).getAllByRole("button").map((b) => b.textContent)).toEqual(["New", "Refresh"]);
+    }
+  });
+
+  it("proxies: creates an empty .txt with create_file and opens it", async () => {
+    backend({ "wealth.txt": A });
+    await show("Proxies");
+    await create("isp");
+    await waitFor(() => expect(fileNames()).toEqual(["isp", "wealth"]));
+    expect(writes).toEqual([{ cmd: "create_file", args: { path: P("isp.txt"), text: "" } }]);
+    expect(await screen.findByRole("heading", { name: "isp" })).toBeTruthy();
+    expect(files().getByRole("button", { name: fileItem("isp") }).getAttribute("aria-current")).toBe("true");
+  });
+
+  it("profiles: a new group has just the header, CRLF", async () => {
+    backend({});
+    await show("Profiles");
+    await create("30");
+    await waitFor(() => expect(fileNames()).toEqual(["30"]));
+    expect(writes).toEqual([
+      { cmd: "create_file", args: { path: `${ROOT}\\profile\\30.csv`, text: `${PROFILE_HEADER}\r\n` } },
+    ]);
+    expect(await screen.findByRole("heading", { name: "30" })).toBeTruthy();
+  });
+
+  it("tasks: a new task file has just the header", async () => {
+    backend({});
+    await show("Tasks");
+    await create("drop");
+    await waitFor(() => expect(fileNames()).toEqual(["drop"]));
+    expect(disk.get(`${ROOT}\\task\\drop.csv`)).toBe(taskFile([]));
+    expect(await screen.findByRole("heading", { name: "drop" })).toBeTruthy();
+  });
+
+  it("accounts: creates an empty .txt", async () => {
+    backend({});
+    await show("Accounts");
+    await create("main");
+    await waitFor(() => expect(fileNames()).toEqual(["main"]));
+    expect(writes).toEqual([{ cmd: "create_file", args: { path: `${ROOT}\\account\\main.txt`, text: "" } }]);
+  });
+
+  it("shows why a name can't be used and creates nothing", async () => {
+    backend({ "wealth.txt": A });
+    await show("Proxies");
+    await create("Wealth");
+    expect(files().getByText('A group named "wealth" already exists.')).toBeTruthy();
+    await create("a,b");
+    expect(files().getByText(/can't contain/)).toBeTruthy();
+    expect(writes).toEqual([]);
+  });
+
+  it("Escape cancels, and an empty name does nothing", async () => {
+    backend({ "wealth.txt": A });
+    await show("Proxies");
+    await create("");
+    expect(files().getByRole("textbox", { name: "Name of the new file" })).toBeTruthy();
+    fireEvent.keyDown(files().getByRole("textbox", { name: "Name of the new file" }), { key: "Escape" });
+    expect(files().queryByRole("textbox", { name: "Name of the new file" })).toBeNull();
+    expect(writes).toEqual([]);
+  });
+
+  it("never overwrites: a failed create says why", async () => {
+    backend({ "wealth.txt": A });
+    await show("Proxies");
+    // Made by another program after the list was read.
+    disk.set(P("isp.txt"), B);
+    await create("isp");
+    await waitFor(() => expect(showMessage).toHaveBeenCalled());
+    expect(vi.mocked(showMessage).mock.calls[0][0]).toContain("Create failed: The file exists.");
+    expect(disk.get(P("isp.txt"))).toBe(B);
+  });
+});

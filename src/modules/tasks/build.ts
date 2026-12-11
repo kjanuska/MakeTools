@@ -8,7 +8,7 @@ import { validateValue } from "../../lib/rules/engine";
 import { ALL_PROFILES, TASK_RULES } from "../../lib/rules/tasks";
 import { linkError, type TaskContext } from "./schema";
 
-/** Fields split by % per input (with a shared default), in the order they're shown. */
+/** Fields split by % for each input, in the order they're shown. */
 export const SPLIT_FIELDS = [
   "proxyGroup",
   "mode",
@@ -54,13 +54,12 @@ export interface GroupPlan {
 export interface InputPlan {
   input: string;
   percent: number;
-  /** Splits that replace the default ones for this input. */
-  overrides: Partial<Record<SplitField, Split>>;
+  /** How this input's tasks are split for each field. */
+  splits: Record<SplitField, Split>;
 }
 
 export interface BuildPlan {
   groups: GroupPlan[];
-  defaults: Record<SplitField, Split>;
   inputs: InputPlan[];
 }
 
@@ -172,18 +171,13 @@ export function interleave(counts: readonly number[]): number[] {
 // ---------------------------------------------------------------------------
 // Generating
 
-/** The split an input uses for a field: its override, else the default. */
-export function effectiveSplit(plan: BuildPlan, input: InputPlan, field: SplitField): Split {
-  return input.overrides[field] ?? plan.defaults[field];
-}
-
 /** Total tasks of a plan. */
 export function planTotal(plan: BuildPlan): number {
   return plan.groups.reduce((a, g) => a + g.counts.reduce((b, c) => b + c.count, 0), 0);
 }
 
 /**
- * Tasks per value of one field for the inputs that share a split: the split
+ * Tasks per value of one field for inputs that have the same split: the split
  * is applied to their combined tasks (so the totals are exact), then shared
  * out between them in proportion to their tasks.
  */
@@ -198,18 +192,28 @@ function sharedMarginals(inputCounts: readonly number[], split: Split): number[]
   );
 }
 
-/** Tasks per value of `field` for each input: overrides apply to their input alone, the rest share the default. */
+/**
+ * Tasks per value of `field` for each input. Each input has its own split;
+ * inputs whose splits are the same (values, order and %s) are counted
+ * together, so e.g. 50/50 over three inputs is exactly 50/50 in the file.
+ */
 function fieldMarginals(plan: BuildPlan, inputCounts: readonly number[], field: SplitField): number[][] {
-  const shared = plan.inputs.map((_, k) => k).filter((k) => !plan.inputs[k].overrides[field]);
-  const fromDefault = sharedMarginals(
-    shared.map((k) => inputCounts[k]),
-    plan.defaults[field],
-  );
-  return plan.inputs.map((input, k) => {
-    const own = input.overrides[field];
-    if (own) return apportion(inputCounts[k], own.map((p) => p.percent));
-    return fromDefault[shared.indexOf(k)];
+  const pools = new Map<string, number[]>();
+  plan.inputs.forEach((input, k) => {
+    const key = JSON.stringify(input.splits[field].map((p) => [p.value, p.percent]));
+    const pool = pools.get(key);
+    if (pool) pool.push(k);
+    else pools.set(key, [k]);
   });
+  const out: number[][] = plan.inputs.map(() => []);
+  for (const pool of pools.values()) {
+    const shares = sharedMarginals(
+      pool.map((k) => inputCounts[k]),
+      plan.inputs[pool[0]].splits[field],
+    );
+    pool.forEach((k, i) => (out[k] = shares[i]));
+  }
+  return out;
 }
 
 /**
@@ -218,14 +222,13 @@ function fieldMarginals(plan: BuildPlan, inputCounts: readonly number[], field: 
  * value of one field gets the same mix of the next.
  */
 function inputCombos(
-  plan: BuildPlan,
   input: InputPlan,
   n: number,
   marginals: readonly (readonly number[])[],
 ): { values: string[]; count: number }[] {
   let combos: { values: string[]; count: number }[] = [{ values: [], count: n }];
   SPLIT_FIELDS.forEach((field, f) => {
-    const split = effectiveSplit(plan, input, field);
+    const split = input.splits[field];
     const table = allocate(
       combos.map((c) => c.count),
       marginals[f],
@@ -271,7 +274,6 @@ export function generateRows(plan: BuildPlan): string[][] {
   const carry = profiles.map(() => new Map<string, number>());
   plan.inputs.forEach((input, k) => {
     const combos = inputCombos(
-      plan,
       input,
       inputCounts[k],
       marginals.map((m) => m[k]),
@@ -291,7 +293,7 @@ export function generateRows(plan: BuildPlan): string[][] {
       });
       SPLIT_FIELDS.forEach((_, f) => {
         const split = marginals[f][k];
-        effectiveSplit(plan, input, SPLIT_FIELDS[f]).forEach((p, j) => {
+        input.splits[SPLIT_FIELDS[f]].forEach((p, j) => {
           const key = `${f}:${p.value}`;
           const target = inputCounts[k] ? (byInput[i][k] * split[j]) / inputCounts[k] : 0;
           carry[i].set(key, (carry[i].get(key) ?? 0) + target - (got[f].get(p.value) ?? 0));
@@ -369,20 +371,32 @@ function countValues(values: Iterable<string>): { value: string; count: number }
 const toSplit = (counts: { value: string; count: number }[], n: number): Split =>
   counts.map((c) => ({ value: c.value, percent: (c.count * 100) / n }));
 
-/** An empty plan with one empty value in each default split. */
+/** One empty value at 100% for each field. */
+export function emptySplits(): Record<SplitField, Split> {
+  return Object.fromEntries(SPLIT_FIELDS.map((f) => [f, [{ value: "", percent: 100 }]])) as Record<SplitField, Split>;
+}
+
+/**
+ * A new input at 0%. Its splits are a copy of `like`'s (usually the last
+ * input), so adding an input doesn't mean filling every field again; empty
+ * values at 100% if there's no input yet.
+ */
+export function newInput(like?: InputPlan): InputPlan {
+  const splits = like
+    ? (Object.fromEntries(SPLIT_FIELDS.map((f) => [f, like.splits[f].map((p) => ({ ...p }))])) as Record<SplitField, Split>)
+    : emptySplits();
+  return { input: "", percent: 0, splits };
+}
+
+/** An empty plan: no profile groups, no inputs. */
 export function emptyPlan(): BuildPlan {
-  const defaults = Object.fromEntries(SPLIT_FIELDS.map((f) => [f, [{ value: "", percent: 100 }]])) as Record<
-    SplitField,
-    Split
-  >;
-  return { groups: [], defaults, inputs: [] };
+  return { groups: [], inputs: [] };
 }
 
 /**
  * A plan that regenerates the file's counts: the same tasks per profile and
  * per input, and within each input the same count for each value of each
- * field. Each field's default is the mix of the inputs that share it; an
- * input whose own counts that default wouldn't give gets an override. Groups list
+ * field (each input's splits are its own counts). Groups list
  * all their profiles (0 for ones without tasks), in the group's order.
  */
 export function inferPlan(rows: readonly (readonly string[])[], ctx: TaskContext): BuildPlan {
@@ -402,40 +416,23 @@ export function inferPlan(rows: readonly (readonly string[])[], ctx: TaskContext
   const inputList = countValues(tasks.map((t) => t[C.input]));
   const inputCounts = inputList.map((i) => i.count);
   const inputTasks = inputList.map(({ value }) => tasks.filter((t) => t[C.input] === value));
-  const inputs: InputPlan[] = inputList.map(({ value, count }) => ({ input: value, percent: (count * 100) / n, overrides: {} }));
+  const order = Object.fromEntries(
+    SPLIT_FIELDS.map((f) => [f, new Map(countValues(tasks.map((t) => t[C[f]])).map((c, i) => [c.value, i]))]),
+  ) as Record<SplitField, Map<string, number>>;
+  const inputs: InputPlan[] = inputList.map(({ value, count }, k) => ({
+    input: value,
+    percent: (count * 100) / n,
+    splits: Object.fromEntries(
+      SPLIT_FIELDS.map((f) => {
+        // Values in the order they first come in the file, the same for every input.
+        const counts = countValues(inputTasks[k].map((t) => t[C[f]]));
+        counts.sort((x, y) => order[f].get(x.value)! - order[f].get(y.value)!);
+        return [f, toSplit(counts, inputCounts[k])];
+      }),
+    ) as Record<SplitField, Split>,
+  }));
 
-  const defaults = {} as Record<SplitField, Split>;
-  for (const f of SPLIT_FIELDS) {
-    const actual = inputTasks.map((own) => countValues(own.map((t) => t[C[f]])));
-    // Inputs share the default while it gives their counts. Otherwise the
-    // input furthest from it gets an override, and the default is worked out
-    // again without it.
-    let shared = inputList.map((_, k) => k);
-    for (;;) {
-      const sharedTasks = shared.flatMap((k) => inputTasks[k]);
-      const pool = sharedTasks.length ? sharedTasks : tasks;
-      const split = toSplit(countValues(pool.map((t) => t[C[f]])), pool.length);
-      defaults[f] = split;
-      if (shared.length === 0) break;
-      const expected = sharedMarginals(
-        shared.map((k) => inputCounts[k]),
-        split,
-      );
-      const off = shared.map((k, s) =>
-        split.reduce((a, p, j) => a + Math.abs((actual[k].find((x) => x.value === p.value)?.count ?? 0) - expected[s][j]), 0),
-      );
-      const worst = Math.max(...off);
-      if (worst === 0) break;
-      // Take out the input furthest from the default, then try again. On a
-      // tie the later input goes, so earlier inputs keep the default.
-      shared = shared.filter((_, s) => s !== off.lastIndexOf(worst));
-    }
-    inputList.forEach((_, k) => {
-      if (!shared.includes(k)) inputs[k].overrides[f] = toSplit(actual[k], inputCounts[k]);
-    });
-  }
-
-  return { groups, defaults, inputs };
+  return { groups, inputs };
 }
 
 // ---------------------------------------------------------------------------
@@ -532,12 +529,8 @@ export function planErrors(plan: BuildPlan, ctx: TaskContext): string[] {
   }
   if (plan.inputs.length && !sumsTo100(plan.inputs.map((i) => i.percent))) errors.push("Input %s must add up to 100.");
 
-  for (const f of SPLIT_FIELDS) errors.push(...splitErrors(f, plan.defaults[f], "All inputs", ctx));
   for (const i of plan.inputs) {
-    for (const f of SPLIT_FIELDS) {
-      const split = i.overrides[f];
-      if (split) errors.push(...splitErrors(f, split, `Input "${i.input}"`, ctx));
-    }
+    for (const f of SPLIT_FIELDS) errors.push(...splitErrors(f, i.splits[f], `Input "${i.input}"`, ctx));
   }
   return errors;
 }

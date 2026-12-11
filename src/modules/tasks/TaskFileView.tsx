@@ -15,7 +15,8 @@ import type { ConfirmOverwrite, TableStore } from "../../lib/table/store";
 import { BreakdownView } from "./BreakdownView";
 import { breakdown, inferPlan, type BuildPlan } from "./build";
 import type { TaskContext } from "./schema";
-import { TaskBuilder } from "./TaskBuilder";
+import { TaskBuilder, type BuildDraft } from "./TaskBuilder";
+import { confirmAction } from "../../lib/dialogs";
 
 interface Props {
   file: FileEntry;
@@ -56,7 +57,7 @@ function useElementHeight(el: HTMLElement | null): number {
 const lastView = new Map<string, View>();
 
 /**
- * The last plan applied to each file, with the rows it gave. While the file
+ * The last plan saved to each file, with the rows it gave. While the file
  * still has exactly those rows, the builder shows that plan as the user left
  * it: a file only holds counts, so reading it back can't always tell which
  * input had a custom split.
@@ -79,12 +80,14 @@ export function TaskFileView(props: Props) {
   };
   const [backupsOpen, setBackupsOpen] = useState(false);
   const [resets, setResets] = useState(0);
-  /** Where the builder puts its Apply/Reset buttons: the sticky header's toolbar. */
+  /** Where the builder puts its problems link and note: the sticky header's toolbar. */
   const [actionsSlot, setActionsSlot] = useState<HTMLElement | null>(null);
   const [head, setHead] = useState<HTMLDivElement | null>(null);
   // The counts panel sticks just below the header.
   const headHeight = useElementHeight(head);
-  const { error, status, setStatus, saving, save, discard, restore } = useFileActions(
+  /** The builder's plan and the rows it gives, while it's open. */
+  const [draft, setDraft] = useState<BuildDraft | null>(null);
+  const { error, status, saving, save, restore } = useFileActions(
     store,
     file,
     confirmOverwrite,
@@ -135,11 +138,37 @@ export function TaskFileView(props: Props) {
 
   const { dirty, errorCount } = entry;
   const readOnly = !entry.doc.headerOk;
-  const canSave = dirty && errorCount === 0 && !saving && !readOnly;
+  // Builder edits that give different rows are saved with the file; a plan
+  // with problems can't be saved until they're fixed (or discarded).
+  const builderBlocked = !!draft?.edited && !draft.rows;
+  const builderRows = draft?.edited && draft.rows && draft.changed ? draft.rows : null;
+  const builderEdited = !!draft?.edited;
+  const canSave = (dirty || !!builderRows) && !builderBlocked && (errorCount === 0 || !!builderRows) && !saving && !readOnly;
+  const canDiscard = (dirty || builderEdited) && !saving;
+
+  /** Writes the file: first the builder's rows, if it has changes, then the save (with a backup). */
+  async function saveFile() {
+    if (!canSave || !draft) return;
+    if (builderRows) {
+      appliedPlans.set(file.path, { plan: draft.plan, rows: JSON.stringify(builderRows) });
+      store.update(file.path, (d) => replaceRecords(d, builderRows));
+    }
+    await save();
+  }
+
+  /** Puts back the saved file, and the builder with it. */
+  async function discardAll() {
+    if (!canDiscard) return;
+    const ok = await confirmAction(`Discard all unsaved changes to ${displayName(file.name)}?`, "Discard changes");
+    if (!ok) return;
+    store.discard(file.path);
+    setResets((n) => n + 1);
+  }
+
   handlersRef.current = {
     back: onBack,
     backups: () => setBackupsOpen((o) => !o),
-    ...(readOnly ? {} : { save: () => canSave && void save(), discard: () => dirty && void discard() }),
+    ...(readOnly ? {} : { save: () => void saveFile(), discard: () => void discardAll() }),
   };
 
   async function restoreBackup(b: BackupEntry) {
@@ -148,7 +177,7 @@ export function TaskFileView(props: Props) {
 
   return (
     <div className="task-file" style={{ ["--task-head-h" as string]: `${headHeight}px` }}>
-      {/* Stays at the top while the builder scrolls: file, tabs, and the Apply/Save buttons. */}
+      {/* Stays at the top while the builder scrolls: file, tabs, and the Save buttons. */}
       <div className="task-head" ref={setHead}>
         <div className="editor-head">
           <button onClick={onBack}>← All task files</button>
@@ -171,18 +200,17 @@ export function TaskFileView(props: Props) {
         ) : (
           <>
             <div className="toolbar" role="toolbar" aria-label="Task file actions">
-              {/* The builder puts Apply to file / Reset to file here. */}
-              <span className="builder-actions-slot" ref={setActionsSlot} />
-              <span className="toolbar-sep" />
-              <button className="primary" disabled={!canSave} onClick={save}>
+              <button className="primary" disabled={!canSave} onClick={() => void saveFile()}>
                 {saving ? "Saving…" : "Save"}
               </button>
-              <button disabled={!dirty || saving} onClick={discard}>
+              <button disabled={!canDiscard} onClick={() => void discardAll()}>
                 Discard changes
               </button>
+              {/* The builder puts its problems link and what Save will do here. */}
+              <span className="builder-actions-slot" ref={setActionsSlot} />
             </div>
             <p className="editor-status" role="status">
-              {errorCount > 0 ? (
+              {errorCount > 0 && !builderRows ? (
                 <span className="error">
                   {errorCount} {errorCount === 1 ? "error" : "errors"}: fix {errorCount === 1 ? "it" : "them"} in Raw
                   rows (or rebuild) to save
@@ -190,7 +218,7 @@ export function TaskFileView(props: Props) {
               ) : (
                 <span className="muted">No errors</span>
               )}
-              {dirty && <span className="unsaved"> · Unsaved changes</span>}
+              {(dirty || builderEdited) && <span className="unsaved"> · Unsaved changes</span>}
               {status && <span className="status"> · {status}</span>}
             </p>
           </>
@@ -203,19 +231,14 @@ export function TaskFileView(props: Props) {
         <BreakdownView b={summary} />
       ) : (
         <TaskBuilder
-          // Starts again from the file whenever the file's rows change (apply, discard, restore) or on Reset.
+          // Starts again from the file whenever the file's rows change (save, discard, restore).
           key={`${ctx.ready}:${docVersion(entry.doc)}:${resets}`}
           initial={plan}
           actionsSlot={actionsSlot}
           ctx={ctx}
           ui={ui}
           before={summary}
-          onReset={() => setResets((n) => n + 1)}
-          onApply={(rows, applied) => {
-            appliedPlans.set(file.path, { plan: applied, rows: JSON.stringify(rows) });
-            store.update(file.path, (d) => replaceRecords(d, rows));
-            setStatus(`Applied: ${rows.length} ${rows.length === 1 ? "task" : "tasks"}. Save to write the file.`);
-          }}
+          onDraft={setDraft}
         />
       )}
     </div>

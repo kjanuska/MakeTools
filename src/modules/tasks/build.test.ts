@@ -11,11 +11,13 @@ import {
   expandTasks,
   generateRows,
   inferPlan,
+  newInput,
   interleave,
   planErrors,
   planTotal,
   SPLIT_FIELDS,
   type BuildPlan,
+  type InputPlan,
   type Split,
   type SplitField,
 } from "./build";
@@ -35,40 +37,44 @@ const CTX: TaskContext = {
 
 const one = (value: string): Split => [{ value, percent: 100 }];
 
-function basePlan(): BuildPlan {
+/** One value for each field, valid in CTX. */
+function baseSplits(): Record<SplitField, Split> {
   return {
-    groups: [],
-    defaults: {
-      proxyGroup: one("resi1"),
-      mode: one("preloadwait"),
-      site: one("kith.com"),
-      size: one("random"),
-      color: one("random"),
-      accountGroup: one("acc"),
-      cartQuantity: one("1"),
-      delay: one("3000"),
-    },
-    inputs: [{ input: "box logo", percent: 100, overrides: {} }],
+    proxyGroup: one("resi1"),
+    mode: one("preloadwait"),
+    site: one("kith.com"),
+    size: one("random"),
+    color: one("random"),
+    accountGroup: one("acc"),
+    cartQuantity: one("1"),
+    delay: one("3000"),
   };
+}
+
+const input = (name: string, percent: number): InputPlan => ({ input: name, percent, splits: baseSplits() });
+
+/** Gives every input of the plan the same split for `field`. */
+function setAll(p: BuildPlan, field: SplitField, split: Split) {
+  for (const i of p.inputs) i.splits[field] = split.map((x) => ({ ...x }));
+}
+
+function basePlan(): BuildPlan {
+  return { groups: [], inputs: [input("box logo", 100)] };
 }
 
 /** The user's example: 250 tasks over 5 profiles, 50/25/25 inputs × 50/50 proxies × 75/25 modes. */
 function userPlan(counts = [50, 50, 50, 50, 50]): BuildPlan {
   const p = basePlan();
   p.groups = [{ profileGroup: "five", counts: five.map((profileName, i) => ({ profileName, count: counts[i] })) }];
-  p.defaults.proxyGroup = [
+  p.inputs = [input("keyword1", 50), input("keyword2", 25), input("keyword3", 25)];
+  setAll(p, "proxyGroup", [
     { value: "resi1", percent: 50 },
     { value: "resi2", percent: 50 },
-  ];
-  p.defaults.mode = [
+  ]);
+  setAll(p, "mode", [
     { value: "preload", percent: 75 },
     { value: "direct", percent: 25 },
-  ];
-  p.inputs = [
-    { input: "keyword1", percent: 50, overrides: {} },
-    { input: "keyword2", percent: 25, overrides: {} },
-    { input: "keyword3", percent: 25, overrides: {} },
-  ];
+  ]);
   return p;
 }
 
@@ -232,18 +238,18 @@ describe("generateRows", () => {
   it("small counts: the marginals of each field stay exact", () => {
     const p = basePlan();
     p.groups = [{ profileGroup: "solo", counts: [{ profileName: "main", count: 5 }] }];
-    p.defaults.proxyGroup = [
+    setAll(p, "proxyGroup", [
       { value: "resi1", percent: 50 },
       { value: "resi2", percent: 50 },
-    ];
-    p.defaults.mode = [
+    ]);
+    setAll(p, "mode", [
       { value: "preload", percent: 50 },
       { value: "direct", percent: 50 },
-    ];
-    p.defaults.size = [
+    ]);
+    setAll(p, "size", [
       { value: "9", percent: 50 },
       { value: "10", percent: 50 },
-    ];
+    ]);
     const rows = generateRows(p);
     expect(count(rows, is("proxyGroup", "resi1"))).toBe(3);
     expect(count(rows, is("mode", "preload"))).toBe(3);
@@ -272,9 +278,10 @@ describe("generateRows", () => {
     expect(count(rows, is("input", "keyword3"))).toBe(0);
   });
 
-  it("per-input overrides replace the default for that input only", () => {
+  it("each input's splits apply to that input only", () => {
     const p = userPlan();
-    p.inputs[1].overrides = { proxyGroup: one("isp"), size: [{ value: "9", percent: 40 }, { value: "10", percent: 60 }] };
+    p.inputs[1].splits.proxyGroup = one("isp");
+    p.inputs[1].splits.size = [{ value: "9", percent: 40 }, { value: "10", percent: 60 }];
     const rows = generateRows(p);
     const k2 = rows.filter(is("input", "keyword2"));
     expect(k2.every(is("proxyGroup", "isp"))).toBe(true);
@@ -385,25 +392,35 @@ function signature(plan: BuildPlan) {
 describe("inferPlan", () => {
   it("reads back a generated plan: same counts per profile, input and value", () => {
     for (const plan of [userPlan(), userPlan([100, 60, 40, 30, 20])]) {
-      plan.inputs[1].overrides = { mode: [{ value: "preloadwait", percent: 100 }] };
+      plan.inputs[1].splits.mode = [{ value: "preloadwait", percent: 100 }];
       const inferred = inferPlan(generateRows(plan), CTX);
       expect(planErrors(inferred, CTX)).toEqual([]);
       expect(signature(inferred)).toEqual(signature(plan));
-      expect(Object.keys(inferred.inputs.find((i) => i.input === "keyword2")!.overrides)).toEqual(["mode"]);
-      expect(inferred.inputs.find((i) => i.input === "keyword1")!.overrides).toEqual({});
+      expect(inferred.inputs.find((i) => i.input === "keyword2")!.splits.mode).toEqual(one("preloadwait"));
+      expect(inferred.inputs.find((i) => i.input === "keyword1")!.splits.mode.map((x) => x.value).sort()).toEqual([
+        "direct",
+        "preload",
+      ]);
     }
   });
 
-  it("on a tie, the later input gets the custom split and earlier ones keep the default", () => {
+  it("each input's splits are its own counts", () => {
     const p = basePlan();
     p.groups = [{ profileGroup: "solo", counts: [{ profileName: "main", count: 10 }] }];
-    p.inputs = [
-      { input: "keyword1", percent: 50, overrides: {} },
-      { input: "keyword2", percent: 50, overrides: { site: one("shop.topps.com") } },
+    p.inputs = [input("keyword1", 50), input("keyword2", 50)];
+    p.inputs[1].splits.site = one("shop.topps.com");
+    p.inputs[1].splits.size = [
+      { value: "9", percent: 40 },
+      { value: "10", percent: 60 },
     ];
     const inferred = inferPlan(generateRows(p), CTX);
-    expect(inferred.defaults.site).toEqual(one("kith.com"));
-    expect(inferred.inputs.map((i) => i.overrides)).toEqual([{}, { site: one("shop.topps.com") }]);
+    expect(inferred.inputs.map((i) => i.splits.site)).toEqual([one("kith.com"), one("shop.topps.com")]);
+    expect(inferred.inputs[0].splits.size).toEqual(one("random"));
+    expect(inferred.inputs[1].splits.size).toEqual([
+      { value: "10", percent: 60 },
+      { value: "9", percent: 40 },
+    ]);
+    expect(inferred.inputs[0].splits).toEqual(baseSplits());
   });
 
   it("regenerating an inferred plan gives the same rows", () => {
@@ -426,6 +443,26 @@ describe("inferPlan", () => {
 
   it("an empty file gives an empty plan", () => {
     expect(inferPlan([], CTX)).toEqual(emptyPlan());
+  });
+});
+
+describe("newInput", () => {
+  it("copies the splits of the input it's like, as its own copy", () => {
+    const like = input("a", 100);
+    like.splits.size = [
+      { value: "9", percent: 50 },
+      { value: "10", percent: 50 },
+    ];
+    const n = newInput(like);
+    expect(n).toEqual({ input: "", percent: 0, splits: like.splits });
+    n.splits.size[0].value = "11";
+    expect(like.splits.size[0].value).toBe("9");
+  });
+
+  it("without one, every field has one empty value at 100%", () => {
+    const n = newInput();
+    expect(n.input).toBe("");
+    for (const f of SPLIT_FIELDS) expect(n.splits[f]).toEqual([{ value: "", percent: 100 }]);
   });
 });
 
@@ -453,27 +490,29 @@ describe("planErrors", () => {
 
   it("%s must add up to 100", () => {
     expect(errs((p) => (p.inputs[0].percent = 40))).toContain("Input %s must add up to 100.");
-    expect(errs((p) => (p.defaults.mode[0].percent = 70))).toContain("All inputs: Mode %s must add up to 100.");
+    expect(errs((p) => (p.inputs[1].splits.mode[0].percent = 70))).toEqual([
+      'Input "keyword2": Mode %s must add up to 100.',
+    ]);
     expect(
-      errs((p) => (p.inputs[0].overrides.site = [{ value: "kith.com", percent: 99 }])),
+      errs((p) => (p.inputs[0].splits.site = [{ value: "kith.com", percent: 99 }])),
     ).toContain('Input "keyword1": Site %s must add up to 100.');
     expect(
       errs((p) => {
-        p.inputs = [1, 2, 3].map((n) => ({ input: `k${n}`, percent: 100 / 3, overrides: {} }));
+        p.inputs = [1, 2, 3].map((n) => input(`k${n}`, 100 / 3));
       }),
     ).toEqual([]);
   });
 
   it("checks values like the grid does", () => {
-    const setDefault = (f: SplitField, value: string) => errs((p) => (p.defaults[f] = one(value)));
-    expect(setDefault("proxyGroup", "nope")).toContain('All inputs: Proxy Group "nope" isn\'t an existing proxy group.');
-    expect(setDefault("accountGroup", "nope")).toContain('All inputs: Account Group "nope" isn\'t an existing account group.');
-    expect(setDefault("site", "nope.com")).toContain('All inputs: Site "nope.com" isn\'t in the site list.');
-    expect(setDefault("mode", "preloadxyz")).toContain('All inputs: Mode "preloadxyz" has parts that aren\'t known modes.');
-    expect(setDefault("cartQuantity", "0")).toContain('All inputs: Cart Quantity "0" must be a whole number, 1 or more.');
-    expect(setDefault("size", "9,10")).toContain('All inputs: Size "9,10" can\'t contain a comma.');
-    expect(setDefault("color", "")).toContain('All inputs: Color "" is required.');
-    expect(errs((p) => (p.defaults.size = [one("9")[0], one("9")[0]]))).toContain('All inputs: Size "9" is listed twice.');
+    const setDefault = (f: SplitField, value: string) => errs((p) => (p.inputs[0].splits[f] = one(value)));
+    expect(setDefault("proxyGroup", "nope")).toContain('Input "keyword1": Proxy Group "nope" isn\'t an existing proxy group.');
+    expect(setDefault("accountGroup", "nope")).toContain('Input "keyword1": Account Group "nope" isn\'t an existing account group.');
+    expect(setDefault("site", "nope.com")).toContain('Input "keyword1": Site "nope.com" isn\'t in the site list.');
+    expect(setDefault("mode", "preloadxyz")).toContain('Input "keyword1": Mode "preloadxyz" has parts that aren\'t known modes.');
+    expect(setDefault("cartQuantity", "0")).toContain('Input "keyword1": Cart Quantity "0" must be a whole number, 1 or more.');
+    expect(setDefault("size", "9,10")).toContain('Input "keyword1": Size "9,10" can\'t contain a comma.');
+    expect(setDefault("color", "")).toContain('Input "keyword1": Color "" is required.');
+    expect(errs((p) => (p.inputs[0].splits.size = [one("9")[0], one("9")[0]]))).toContain('Input "keyword1": Size "9" is listed twice.');
     expect(errs((p) => (p.inputs[0].input = "a,b"))).toContain('Input "a,b" can\'t contain a comma.');
     expect(errs((p) => (p.inputs[1].input = " keyword1 "))).toContain('Input "keyword1" is listed twice.');
   });

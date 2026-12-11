@@ -137,7 +137,7 @@ The user doesn't edit tasks one row at a time. They think of a task file as a **
 | Row style | **One row per task** with a named profileName. The builder never writes `ALL`, but `ALL` rows in older files are still read, and count as the group's profile count. |
 | Profile groups | A build can include **several profile groups**. Each has a total and per-profile counts, which default to an even spread and can be edited (uneven is fine). |
 | Inputs | A list of inputs, each with a **%** of the total. The input mix applies to the whole build, so every profile gets the same mix. |
-| Other fields | proxyGroup, mode, accountGroup, size, color, site, cartQuantity and delay are each a **% split of values**. Each field has a **shared default split** that every input uses, and an input can **override** it. |
+| Other fields | proxyGroup, mode, accountGroup, size, color, site, cartQuantity and delay are each a **% split of values**, set **per input**: every input has its own split for each field. (Changed on 2026-12-11: there used to be a shared default split for every input that an input could override.) |
 | Mode values | Full mode strings built with the mode-parts editor, e.g. 75% `preloadwait` and 25% `direct`. |
 | Crossing | The splits are independent and **evenly crossed**. Every profile gets the same input mix, and within an input each field's split is independent of the others (e.g. every proxy group gets the same mode mix). |
 | Rounding | Largest remainder, so the totals are always exact. The live view shows the actual counts. |
@@ -147,8 +147,8 @@ The user doesn't edit tasks one row at a time. They think of a task file as a **
 | Proxies | Only **tasks per proxy group** are shown. Proxy files aren't read. |
 
 ### Writing the file
-- Applying a build replaces the file's task rows. The header, BOM and line endings stay as they are, and unparseable lines are kept (still flagged).
-- The change is a normal **unsaved change**: it's validated, listed under Unsaved changes, and saved with a backup like any other edit.
+- Saving a build replaces the file's task rows. The header, BOM and line endings stay as they are, and unparseable lines are kept (still flagged).
+- Builder edits show as unsaved changes in the status line. **Save** puts the build in the file and writes it with a backup, in one step. (Changed on 2026-12-11: there used to be a separate "Apply to file" that made the build an unsaved change, then Save.)
 - While the build differs from the file, the counts show before → after for each value.
 - The builder is disabled for read-only files (wrong header).
 
@@ -162,11 +162,11 @@ The user doesn't edit tasks one row at a time. They think of a task file as a **
   - `replaceRecords` in `src/lib/table/ops.ts` writes the generated rows. Save, discard and restore-a-backup moved into `components/table/useFileActions.ts`, which the grid and the summary both use.
 - **How counts are worked out:**
   - Tasks per input = the input %s applied to the total.
-  - For each field, the inputs sharing the default split have it applied to their combined tasks, so the totals per value are exact. The result is then shared out between those inputs. An input with its own split has it applied to its own tasks.
+  - For each field, each input's split is applied to its own tasks. Inputs whose splits for that field are identical (values, order and %s) are counted together, so the file's totals per value stay exact; the result is then shared out between them.
   - Within an input, the fields are crossed one at a time, which keeps them independent (each proxy group gets the same mode mix).
   - Profiles get each input's value combinations in proportion to their tasks. Rounding extras go where a profile has had too few of a value so far, so each profile's mix stays within about 1 task of its exact share.
 - **Row order:** profiles take turns (1, 2, 3, 1, 2, 3…). Each profile's tasks alternate between inputs, and within an input between value combinations.
-- **Reading a file back:** inputs share a field's default while it reproduces their counts. Otherwise the input furthest from the default gets its own split. Rebuilding from a file without changes gives the same counts per profile, per input and per input × value. This was checked on all 78 real task files.
+- **Reading a file back:** each input's split for a field is its own counts, with values in the order they first come in the file (the same order for every input). Rebuilding from a file without changes gives the same counts per profile, per input and per input × value. This was checked on all 78 real task files.
 - **The counts:**
   - Each field has its own card with a table, and there are no bars. The columns are labelled ("Proxy Group | Tasks | Share"), rows are separated by lines, and a Total row appears when there's more than one value.
   - The number columns have the same fixed width in every card, so they line up, and use tabular digits. Rows stay in the file's order.
@@ -174,15 +174,13 @@ The user doesn't edit tasks one row at a time. They think of a task file as a **
   - Tasks per profile are shown per group, as a share of the group.
   - Rows that can't be counted (`ALL` in an unknown group, or an empty profileName) are flagged.
 - **The builder:**
-  - The builder has three numbered steps: 1 Profiles, 2 Inputs, 3 Splits for every input. Each profile group, the inputs and each split sit in their own card.
+  - The builder has two numbered steps: 1 Profiles, 2 Inputs. Each profile group, the inputs and each split sit in their own card.
   - **Profile groups:** pick the group, then fill in the **Total tasks** field, which is highlighted and spread evenly. Tasks can also be set per profile. The grand total is shown under the groups.
-  - **Inputs:** each input has a % and a "Custom splits…" button (it reads "Custom: Site, …" once the input has some).
-  - **An input's splits dialog:** the button opens a dialog titled `Splits for "<input>"` with the same split cards as step 3.
-    - A field that isn't custom shows the split every input uses, read-only.
-    - Ticking "Custom for this input" puts the step-3 editor in the card, starting from that default. Unticking it goes back to the default.
-    - Edits apply as they're made, so the counts update behind the dialog. **Done** keeps them, and **Cancel** or Escape puts back what was there when it opened.
-    - While it's open, the app's shortcuts (Ctrl+S, back…) do nothing.
-    - (From the fifth check on 2026-09-30: this used to be an inline, condensed list under the input.)
+  - **Inputs:** each input has a % and, under its row, its own **splits** (2026-12-11, at the user's request; this replaced step 3 "Splits for every input" and the per-input "Custom splits…" dialog):
+    - A line `▸ Splits for "<input>"` opens and collapses a card per field (name, hint, % list). Collapsed, it sums the splits up in one line, e.g. "Proxy Group: resi1 50%, resi2 50% · Mode: preload · …".
+    - With several inputs, the panels start collapsed. A lone input's panel starts open, and a newly added input's opens so it can be filled in.
+    - A new input copies the last input's splits (its own copy), or one empty value per field if there's no input yet.
+    - A panel's open state stays with its input when an input above it is removed.
   - **Field names:** fields show readable names such as "Proxy Group" and "Cart Quantity", with a short hint under each. The file keeps its own column names.
   - **% lists** (inputs and every split):
     - A dashed **"+"** row adds a row, and × removes one.
@@ -190,17 +188,18 @@ The user doesn't edit tasks one row at a time. They think of a task file as a **
     - A "Total" note shows when the %s don't add up to 100.
   - (Changed at the second check on 2026-09-30. It used to have "Add value" and "Even %" buttons and field keys as names.)
   - Problems are listed, and the counts fall back to the file's until they're fixed.
-  - "Apply to file" is enabled when the build differs from the file, and makes the change unsaved.
+  - **Save** is enabled when the build gives different counts than the file (or the file has other unsaved changes) and the plan has no problems.
   - **Sticky header:** the file name, Backups, the tabs, one toolbar and the status line stay at the top while the builder scrolls.
-    - The toolbar reads: Apply to file, Reset to file | Save, Discard changes.
-    - Next to the buttons it shows either the "Replaces every task row…" note or "N problems to fix", which is a link that scrolls to the list under the builder.
-    - The builder puts its buttons there through a React portal, so its state stays in the builder.
+    - The toolbar reads: Save, Discard changes. (Apply to file and Reset to file were removed on 2026-12-11.)
+    - Next to the buttons it shows either the "Save replaces every task row…" note or "N problems to fix", which is a link that scrolls to the list under the builder.
+    - The builder reports its plan and rows to the file view (`onDraft`), which applies them on Save; the note and problems link go into the toolbar through a React portal.
+    - Ctrl+S saves the build too.
     - The counts panel sticks just below the header, whose height is measured into `--task-head-h`.
     - A sticky element stops at the inside of its scroll container's padding. So while a task file is open, `.main` has no padding (`.main:has(> .task-file)`) and the task file pads itself. That way the header reaches the top and both sides, and nothing shows through above it.
     - (From the sixth check on 2026-09-30.)
-  - "Reset to file" goes back to the file's counts.
-  - The builder starts again from the file whenever its rows change (apply, discard or restore).
-  - **Applied plans are remembered** for the session. While a file still has exactly the rows a build produced, the builder shows that plan as it was left, custom splits included. A file only holds counts, so reading it back can't always tell which input had the custom split (for example, two equal inputs on different sites). After a restart, or once the rows change (discard, restore, hand edits), the builder reads the file again. On a tie, the earlier input keeps the defaults and the later one gets the custom split. (Fix from the third check on 2026-09-30: after Apply and Save, a custom split per keyword wasn't shown any more.)
+  - **Discard changes** (after a confirm) puts back the saved file and starts the builder again from it.
+  - The builder starts again from the file whenever its rows change (save, discard or restore).
+  - **Saved plans are remembered** for the session. While a file still has exactly the rows a build produced, the builder shows that plan as it was left. After a restart, or once the rows change (discard, restore, hand edits), the builder reads the file again. (Fix from the third check on 2026-09-30: after Apply and Save, a custom split per keyword wasn't shown any more.)
   - "Add site…" isn't offered in the builder. Sites are added in the grid or in Settings.
 - **Views:** a file opens on Tasks, or on Raw rows when opened from the overview search. The last view is remembered per file for the session.
 - **Tests:** 809 frontend and 42 Rust.

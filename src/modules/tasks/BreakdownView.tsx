@@ -136,7 +136,7 @@ export function BreakdownView({ b: after, before }: { b: Breakdown; before?: Bre
           </span>
         )}
       </p>
-      {was && <p className="muted breakdown-note">Now: the file as it is. New: what Apply would give.</p>}
+      {was && <p className="muted breakdown-note">Now: the file as it is. New: what Save would write.</p>}
       <div className="breakdown-grid">
         {BREAKDOWN_FIELDS.map((f) => (
           <section key={f} className="breakdown-card">

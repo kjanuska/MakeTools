@@ -9,7 +9,7 @@ import { readText, type FileEntry } from "../lib/fs";
 import { TASK_COL } from "../lib/formats/tasks";
 import { isRecord } from "../lib/table/ops";
 import { copyName, fileNameFor, groupNameError, groupNameOf } from "../lib/table/fileNames";
-import { copyTableFile, deleteTableFile, renameTableFile } from "../lib/table/fileOps";
+import { copyTableFile, createTableFile, deleteTableFile, renameTableFile } from "../lib/table/fileOps";
 import type { TaskStore } from "../modules/tasks/store";
 import type { Renaming } from "./FileList";
 
@@ -25,6 +25,8 @@ export interface FileMenuConfig {
   describe: (text: string) => string;
   /** The task column that refers to these files by name, and what it's called. */
   usedBy?: { column: number; as: string };
+  /** Contents of a new, empty file (e.g. just the header). */
+  newText: string;
 }
 
 /** How many task rows, in how many task files, have `value` in `column`. */
@@ -57,10 +59,14 @@ interface Options {
   /** The open file was renamed (to this entry) or deleted (null). */
   onSelectedChanged: (file: FileEntry | null) => void;
   onFilesChanged: () => void;
+  /** A new file was created (to open it). */
+  onCreated: (file: FileEntry) => void;
 }
 
 export function useFileMenu(o: Options) {
   const [renaming, setRenaming] = useState<{ file: FileEntry; value: string } | null>(null);
+  /** The name typed for a new file, while its box is open. */
+  const [creating, setCreating] = useState<string | null>(null);
   const { label, ext, store, usedBy } = o.config;
   const names = (o.files ?? []).map((f) => f.name);
 
@@ -151,5 +157,44 @@ export function useFileMenu(o: Options) {
     };
   }
 
-  return { menuFor, renaming: rename_, cancelRename: () => setRenaming(null) };
+  async function create(name: string) {
+    const text = o.config.newText;
+    let path = "";
+    const done = await run("Create", async () => {
+      path = await createTableFile(o.dir, name, text, ext);
+    });
+    if (done) o.onCreated({ name: fileNameFor(name, ext), path, size: new TextEncoder().encode(text).length, modifiedMs: Date.now() });
+  }
+
+  let create_: Renaming | null = null;
+  if (creating !== null) {
+    const value = creating;
+    const error = value === "" ? null : groupNameError(value, names, undefined, ext);
+    create_ = {
+      path: "",
+      value,
+      error,
+      onChange: setCreating,
+      onCancel: () => setCreating(null),
+      onSubmit: () => {
+        if (value === "" || error) return;
+        setCreating(null);
+        void create(value);
+      },
+    };
+  }
+
+  return {
+    menuFor,
+    renaming: rename_,
+    creating: create_,
+    startNew: () => {
+      setRenaming(null);
+      setCreating("");
+    },
+    cancelRename: () => {
+      setRenaming(null);
+      setCreating(null);
+    },
+  };
 }

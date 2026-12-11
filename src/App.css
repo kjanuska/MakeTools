@@ -133,8 +133,16 @@ button:disabled {
 
 .file-list-head {
   display: flex;
-  justify-content: space-between;
+  gap: 6px;
   align-items: center;
+  margin-bottom: 6px;
+}
+
+.file-list-head > span:first-child {
+  flex: 1;
+}
+
+.file-new {
   margin-bottom: 6px;
 }
 

@@ -14,6 +14,10 @@ interface Props {
   selectedPath: string | null;
   onSelect: (file: FileEntry) => void;
   onRefresh: () => void;
+  /** Opens the name box for a new file (no New button if not given). */
+  onNew?: () => void;
+  /** The name box of a new file, while it's open. */
+  creating?: Renaming | null;
   /** Per-file state shown in the list. */
   marker?: (file: FileEntry) => FileMarker | undefined;
   /** Right-click menu for a file (none if not given). */
@@ -42,7 +46,7 @@ export interface FileMarker {
 }
 
 export function FileList(props: Props) {
-  const { dir, files, error, columns, selectedPath, onSelect, onRefresh, marker, menuFor, renaming, count } = props;
+  const { dir, files, error, columns, selectedPath, onSelect, onRefresh, onNew, creating, marker, menuFor, renaming, count } = props;
   const [menu, setMenu] = useState<{ file: FileEntry; x: number; y: number } | null>(null);
   const menuContent = menu && menuFor?.(menu.file);
 
@@ -63,14 +67,20 @@ export function FileList(props: Props) {
     <section className="file-list" aria-label="Files">
       <div className="file-list-head">
         <span />
+        {onNew && <button onClick={onNew}>New</button>}
         <button onClick={onRefresh}>Refresh</button>
       </div>
+      {creating && (
+        <div className="file-new">
+          <RenameBox renaming={creating} label="Name of the new file" />
+        </div>
+      )}
       {error && (
         <p className="error">
           Couldn't list {dir}: {error}
         </p>
       )}
-      {files && files.length === 0 && <p className="muted">No files.</p>}
+      {files && files.length === 0 && !creating && <p className="muted">No files.</p>}
       {files && files.length > 0 && (
         <>
           <div className="file-list-columns">
@@ -127,13 +137,13 @@ export function FileList(props: Props) {
 }
 
 /** The file name as a text box: Enter renames, Escape or clicking away cancels. */
-function RenameBox({ renaming }: { renaming: Renaming }) {
+function RenameBox({ renaming, label = "New name" }: { renaming: Renaming; label?: string }) {
   const { value, error, onChange, onSubmit, onCancel } = renaming;
   return (
     <div className="file-rename">
       <div className="file-rename-row">
         <input
-          aria-label="New name"
+          aria-label={label}
           value={value}
           autoFocus
           onFocus={(e) => e.currentTarget.select()}

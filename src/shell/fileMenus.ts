@@ -6,9 +6,11 @@ import { parseTasks } from "../lib/formats/tasks";
 import type { ModuleId } from "../lib/modules";
 import { isRecord } from "../lib/table/ops";
 import type { AccountStore } from "../modules/accounts/store";
+import { NEW_GROUP_TEXT } from "../modules/profiles/groups";
 import type { ProfileStore } from "../modules/profiles/store";
 import type { ProxyStore } from "../modules/proxies/store";
 import type { TaskStore } from "../modules/tasks/store";
+import { NEW_TASK_FILE_TEXT } from "../modules/tasks/ui";
 import { plural, TASK_COLUMNS, type FileMenuConfig } from "./useFileMenu";
 
 export function fileMenuConfigs(stores: {
@@ -25,6 +27,7 @@ export function fileMenuConfigs(stores: {
       store: stores.accounts,
       describe: (t) => plural(accountsOf(parseAccounts(t)).length, "account", "accounts"),
       usedBy: TASK_COLUMNS.accountGroup,
+      newText: "",
     },
     profiles: {
       label: "profile group",
@@ -32,6 +35,7 @@ export function fileMenuConfigs(stores: {
       store: stores.profiles,
       describe: (t) => plural(parseProfiles(t).rows.filter(isRecord).length, "profile", "profiles"),
       usedBy: TASK_COLUMNS.profileGroup,
+      newText: NEW_GROUP_TEXT,
     },
     proxies: {
       label: "proxy file",
@@ -39,6 +43,7 @@ export function fileMenuConfigs(stores: {
       store: stores.proxies,
       describe: (t) => plural(countProxies(parseProxies(t)), "proxy", "proxies"),
       usedBy: TASK_COLUMNS.proxyGroup,
+      newText: "",
     },
     // Nothing refers to task files.
     tasks: {
@@ -46,6 +51,7 @@ export function fileMenuConfigs(stores: {
       ext: ".csv",
       store: stores.tasks,
       describe: (t) => plural(parseTasks(t).rows.filter(isRecord).length, "row", "rows"),
+      newText: NEW_TASK_FILE_TEXT,
     },
   };
 }

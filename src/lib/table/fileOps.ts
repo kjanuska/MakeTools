@@ -8,8 +8,8 @@ import { fileNameFor } from "./fileNames";
 type ForgettingStore = { forget(path: string): void };
 
 /** Creates a file with `text` (e.g. just the header). Returns its path. */
-export async function createTableFile(dir: string, name: string, text: string): Promise<string> {
-  const path = joinPath(dir, fileNameFor(name));
+export async function createTableFile(dir: string, name: string, text: string, ext?: string): Promise<string> {
+  const path = joinPath(dir, fileNameFor(name, ext));
   await createFile(path, text);
   return path;
 }
