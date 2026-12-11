@@ -5,7 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import App from "../../App";
-import { confirmAction } from "../../lib/dialogs";
+import { askSaveDiscardCancel, confirmAction, showMessage } from "../../lib/dialogs";
 import { TASK_COL as C } from "../../lib/formats/tasks";
 import { getMakebotPath, getSites } from "../../lib/settings";
 import { guardWindowClose } from "../../lib/window";
@@ -567,5 +567,123 @@ describe("task file header", () => {
       Node.DOCUMENT_POSITION_PRECEDING,
     );
     expect(bar.getByRole("button", { name: "Save" }).hasAttribute("disabled")).toBe(true);
+  });
+});
+
+describe("task builder: unsaved edits stay until saved or discarded", () => {
+  const changes = () => within(screen.getByRole("region", { name: "Unsaved changes" }));
+  const changeItems = () => changes().queryAllByRole("button").filter((b) => b.classList.contains("change-item"));
+  const fileList = () => within(screen.getByRole("region", { name: "Files" }));
+
+  async function reopen(name: string) {
+    fireEvent.click(btn("← All task files"));
+    await screen.findByRole("heading", { name: "Task files" });
+    fireEvent.click(fileList().getByRole("button", { name: fileItem(name) }));
+    await screen.findByRole("heading", { name });
+    await waitFor(() => expect(screen.getByLabelText("Total tasks for 25")).toBeTruthy());
+  }
+
+  it("leaving the file and coming back keeps the edits, which count as unsaved changes", async () => {
+    const { saves } = backend({ "p.csv": taskFile([task({ name: "1" }), task({ name: "1", input: "cards" })]) });
+    await openFile("p.csv");
+    set("Total tasks for 25", "6");
+    fireEvent.click(btn("Splits for input 2"));
+    set("Site for input 2 1", "shop.topps.com");
+    // Listed like any unsaved file: the Changes panel and the file list's dot.
+    await waitFor(() => expect(changeItems().map((b) => b.textContent)).toEqual(["M task/p"]));
+    expect(fileList().getByRole("button", { name: fileItem("p") }).querySelector(".modified-dot")).toBeTruthy();
+
+    await reopen("p");
+    expect(field("Total tasks for 25").value).toBe("6");
+    fireEvent.click(btn("Splits for input 2"));
+    expect((screen.getByLabelText("Site for input 2 1") as HTMLSelectElement).value).toBe("shop.topps.com");
+    expect(status()).toContain("Unsaved changes");
+    expect(table("Profile Groups")).toEqual([["25", "2", "6", "100%"]]);
+    expect(saves()).toHaveLength(0);
+  });
+
+  it("switching to Raw rows and back keeps them", async () => {
+    backend({ "p.csv": taskFile([task()]) });
+    await openFile("p.csv");
+    set("Total tasks for 25", "9");
+    tab("Raw rows");
+    await screen.findByLabelText("Row 1 profileGroup");
+    tab("Tasks");
+    await waitFor(() => expect(field("Total tasks for 25").value).toBe("9"));
+    expect(status()).toContain("Unsaved changes");
+  });
+
+  it("a plan with problems is kept too, and can't be saved", async () => {
+    const { saves } = backend({ "p.csv": taskFile([task()]) });
+    await openFile("p.csv");
+    fireEvent.click(screen.getByLabelText("Distribute Input evenly"));
+    set("Input 1 %", "40");
+    await waitFor(() => expect(changeItems()).toHaveLength(1));
+    // Marked as having errors in the Changes panel.
+    expect(changeItems()[0].classList.contains("invalid")).toBe(true);
+    await reopen("p");
+    expect(field("Input 1 %").value).toBe("40");
+    expect(btn("Save").disabled).toBe(true);
+    fireEvent.click(changes().getByRole("button", { name: "Save all" }));
+    await waitFor(() => expect(changes().getByText(/p: has errors, fix them first/)).toBeTruthy());
+    expect(saves()).toHaveLength(0);
+  });
+
+  it("Save all writes them, with the builder's rows", async () => {
+    const { disk, saves } = backend({ "p.csv": taskFile([task({ name: "1" })]) });
+    await openFile("p.csv");
+    set("Total tasks for 25", "3");
+    fireEvent.click(btn("← All task files"));
+    await screen.findByRole("heading", { name: "Task files" });
+    fireEvent.click(changes().getByRole("button", { name: "Save all" }));
+    await waitFor(() => expect(saves()).toHaveLength(1));
+    const rows = disk.get(`${ROOT}\\task\\p.csv`)!.split("\n").slice(1, -1);
+    expect(rows.map((r) => r.split(",")[C.profileName])).toEqual(["1", "2", "3"]);
+    await waitFor(() => expect(changeItems()).toHaveLength(0));
+    // Reopened, the builder shows the saved plan, with nothing unsaved.
+    fireEvent.click(fileList().getByRole("button", { name: fileItem("p") }));
+    await screen.findByRole("heading", { name: "p" });
+    await waitFor(() => expect(field("Total tasks for 25").value).toBe("3"));
+    expect(status()).not.toContain("Unsaved changes");
+  });
+
+  it("Discard changes drops them for good", async () => {
+    backend({ "p.csv": taskFile([task()]) });
+    await openFile("p.csv");
+    set("Total tasks for 25", "9");
+    fireEvent.click(btn("Discard changes"));
+    await waitFor(() => expect(field("Total tasks for 25").value).toBe("3"));
+    await waitFor(() => expect(changeItems()).toHaveLength(0));
+    await reopen("p");
+    expect(field("Total tasks for 25").value).toBe("3");
+  });
+
+  it("closing the app asks about them: Discard drops them, Save all writes them", async () => {
+    let onClose: () => Promise<boolean> = async () => true;
+    vi.mocked(guardWindowClose).mockImplementation(async (fn) => {
+      onClose = fn;
+      return () => {};
+    });
+    const { saves } = backend({ "p.csv": taskFile([task()]) });
+    await openFile("p.csv");
+    set("Total tasks for 25", "9");
+    await waitFor(() => expect(changeItems()).toHaveLength(1));
+
+    vi.mocked(askSaveDiscardCancel).mockResolvedValueOnce("cancel");
+    expect(await onClose()).toBe(false);
+    expect(vi.mocked(askSaveDiscardCancel).mock.calls[0][0]).toContain("p");
+    expect(field("Total tasks for 25").value).toBe("9");
+
+    vi.mocked(askSaveDiscardCancel).mockResolvedValueOnce("save");
+    expect(await onClose()).toBe(true);
+    expect(saves()).toHaveLength(1);
+    expect(showMessage).not.toHaveBeenCalled();
+
+    set("Total tasks for 25", "6");
+    await waitFor(() => expect(changeItems()).toHaveLength(1));
+    vi.mocked(askSaveDiscardCancel).mockResolvedValueOnce("discard");
+    expect(await onClose()).toBe(true);
+    expect(saves()).toHaveLength(1);
+    await waitFor(() => expect(changeItems()).toHaveLength(0));
   });
 });

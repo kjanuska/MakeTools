@@ -10,17 +10,18 @@ import { useFileActions } from "../../components/table/useFileActions";
 import { headerOf } from "../../lib/formats/csvTable";
 import type { BackupEntry, FileEntry } from "../../lib/fs";
 import { useShortcutsRef, type ActionId } from "../../lib/shortcuts";
-import { isRecord, replaceRecords } from "../../lib/table/ops";
-import type { ConfirmOverwrite, TableStore } from "../../lib/table/store";
+import { isRecord } from "../../lib/table/ops";
+import type { ConfirmOverwrite } from "../../lib/table/store";
 import { BreakdownView } from "./BreakdownView";
-import { breakdown, inferPlan, type BuildPlan } from "./build";
+import { breakdown, inferPlan } from "./build";
 import type { TaskContext } from "./schema";
-import { TaskBuilder, type BuildDraft } from "./TaskBuilder";
+import type { TaskStore } from "./store";
+import { TaskBuilder } from "./TaskBuilder";
 import { confirmAction } from "../../lib/dialogs";
 
 interface Props {
   file: FileEntry;
-  store: TableStore<TaskContext>;
+  store: TaskStore;
   ui: TableUI<TaskContext>;
   confirmOverwrite: ConfirmOverwrite;
   onSaved: () => void;
@@ -56,14 +57,6 @@ function useElementHeight(el: HTMLElement | null): number {
 /** The view each file was last shown in, so coming back to a file (e.g. from Settings) keeps it. */
 const lastView = new Map<string, View>();
 
-/**
- * The last plan saved to each file, with the rows it gave. While the file
- * still has exactly those rows, the builder shows that plan as the user left
- * it: a file only holds counts, so reading it back can't always tell which
- * input had a custom split.
- */
-const appliedPlans = new Map<string, { plan: BuildPlan; rows: string }>();
-
 const VIEWS: [View, string][] = [
   ["tasks", "Tasks"],
   ["raw", "Raw rows"],
@@ -79,14 +72,11 @@ export function TaskFileView(props: Props) {
     setViewState(v);
   };
   const [backupsOpen, setBackupsOpen] = useState(false);
-  const [resets, setResets] = useState(0);
   /** Where the builder puts its problems link and note: the sticky header's toolbar. */
   const [actionsSlot, setActionsSlot] = useState<HTMLElement | null>(null);
   const [head, setHead] = useState<HTMLDivElement | null>(null);
   // The counts panel sticks just below the header.
   const headHeight = useElementHeight(head);
-  /** The builder's plan and the rows it gives, while it's open. */
-  const [draft, setDraft] = useState<BuildDraft | null>(null);
   const { error, status, saving, save, restore } = useFileActions(
     store,
     file,
@@ -99,10 +89,13 @@ export function TaskFileView(props: Props) {
   const doc = ready ? entry?.doc : undefined;
   const records = useMemo(() => doc?.rows.filter(isRecord).map((r) => r.values) ?? [], [doc]);
   const summary = useMemo(() => breakdown(records, ctx), [records, ctx]);
-  const plan = useMemo(() => {
-    const applied = appliedPlans.get(file.path);
-    return applied && applied.rows === JSON.stringify(records) ? applied.plan : inferPlan(records, ctx);
-  }, [records, ctx, file.path]);
+  /** The plan the file gives as it is (the one last saved, while the rows are still the ones it gave). */
+  const plan = useMemo(
+    () => store.savedPlan(file.path, records) ?? inferPlan(records, ctx),
+    [records, ctx, file.path, store],
+  );
+  // Builder edits not saved yet: kept in the store until saved or discarded.
+  const draft = store.getDraft(file.path);
 
   const tabs = (
     <div className="view-tabs" role="tablist" aria-label="View">
@@ -138,31 +131,23 @@ export function TaskFileView(props: Props) {
 
   const { dirty, errorCount } = entry;
   const readOnly = !entry.doc.headerOk;
-  // Builder edits that give different rows are saved with the file; a plan
-  // with problems can't be saved until they're fixed (or discarded).
-  const builderBlocked = !!draft?.edited && !draft.rows;
-  const builderRows = draft?.edited && draft.rows && draft.changed ? draft.rows : null;
-  const builderEdited = !!draft?.edited;
-  const canSave = (dirty || !!builderRows) && !builderBlocked && (errorCount === 0 || !!builderRows) && !saving && !readOnly;
-  const canDiscard = (dirty || builderEdited) && !saving;
+  // `dirty` includes builder edits (the store's draft). Save writes the draft's
+  // rows; a plan with problems can't be saved until they're fixed (or discarded).
+  const builderRows = draft?.rows ?? null;
+  const draftBlocked = !!draft && !draft.rows;
+  const canSave = dirty && !draftBlocked && (errorCount === 0 || !!builderRows) && !saving && !readOnly;
+  const canDiscard = dirty && !saving;
 
-  /** Writes the file: first the builder's rows, if it has changes, then the save (with a backup). */
+  /** Writes the file (the builder's rows, if it has changes), with a backup. */
   async function saveFile() {
-    if (!canSave || !draft) return;
-    if (builderRows) {
-      appliedPlans.set(file.path, { plan: draft.plan, rows: JSON.stringify(builderRows) });
-      store.update(file.path, (d) => replaceRecords(d, builderRows));
-    }
-    await save();
+    if (canSave) await save();
   }
 
   /** Puts back the saved file, and the builder with it. */
   async function discardAll() {
     if (!canDiscard) return;
     const ok = await confirmAction(`Discard all unsaved changes to ${displayName(file.name)}?`, "Discard changes");
-    if (!ok) return;
-    store.discard(file.path);
-    setResets((n) => n + 1);
+    if (ok) store.discard(file.path);
   }
 
   handlersRef.current = {
@@ -218,7 +203,7 @@ export function TaskFileView(props: Props) {
               ) : (
                 <span className="muted">No errors</span>
               )}
-              {(dirty || builderEdited) && <span className="unsaved"> · Unsaved changes</span>}
+              {dirty && <span className="unsaved"> · Unsaved changes</span>}
               {status && <span className="status"> · {status}</span>}
             </p>
           </>
@@ -231,14 +216,21 @@ export function TaskFileView(props: Props) {
         <BreakdownView b={summary} />
       ) : (
         <TaskBuilder
-          // Starts again from the file whenever the file's rows change (save, discard, restore).
-          key={`${ctx.ready}:${docVersion(entry.doc)}:${resets}`}
-          initial={plan}
+          // Starts again whenever the file's rows change (save, discard, restore, raw-row edits) or its
+          // draft is dropped; from the draft while there is one, else from the file.
+          key={`${ctx.ready}:${docVersion(entry.doc)}:${store.draftEpoch(file.path)}`}
+          initial={draft?.plan ?? plan}
           actionsSlot={actionsSlot}
           ctx={ctx}
           ui={ui}
           before={summary}
-          onDraft={setDraft}
+          onDraft={(d) =>
+            // A draft while the plan differs from the file's and has something to save (or problems to fix).
+            store.setDraft(
+              file.path,
+              d.plan !== plan && (!d.rows || d.changed) ? { plan: d.plan, rows: d.rows } : null,
+            )
+          }
         />
       )}
     </div>

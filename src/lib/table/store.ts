@@ -63,9 +63,28 @@ export class TableStore<Ctx = unknown> {
 
   getVersion = () => this.version;
 
-  private changed() {
+  protected changed() {
     this.version++;
     for (const fn of this.listeners) fn();
+  }
+
+  /**
+   * Unsaved changes kept outside the rows (e.g. the task builder's plan, see
+   * TaskStore). A file that has them counts as dirty, so it's listed under
+   * unsaved changes, saved by Save all and asked about on close.
+   */
+  protected hasPending(_path: string): boolean {
+    return false;
+  }
+
+  /** Works a file's dirty flag out again after its pending changes changed (no re-validation). */
+  protected pendingChanged(path: string): void {
+    const e = this.entries.get(path);
+    if (e) {
+      const dirty = e.serialized !== e.loaded.text || this.hasPending(path);
+      if (dirty !== e.dirty) this.entries.set(path, { ...e, dirty });
+    }
+    this.changed();
   }
 
   private makeEntry(
@@ -84,7 +103,7 @@ export class TableStore<Ctx = unknown> {
       original,
       doc,
       serialized,
-      dirty: serialized !== loaded.text,
+      dirty: serialized !== loaded.text || this.hasPending(file.path),
       errors,
       errorCount: countErrors(errors),
     };
@@ -159,7 +178,7 @@ export class TableStore<Ctx = unknown> {
 
   /** True if the only difference from disk is the automatic load fixes. */
   private onlyAutoFixed(e: DocEntry): boolean {
-    return e.doc === e.base;
+    return e.doc === e.base && !this.hasPending(e.file.path);
   }
 
   /** Re-reads every file without unsaved changes, e.g. when the file list loads. */

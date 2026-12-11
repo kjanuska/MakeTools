@@ -387,7 +387,8 @@ export default function App() {
         path: e.file.path,
         name: e.file.name,
         folder: folderOf(m),
-        invalid: e.errorCount > 0,
+        // Task files: builder edits with problems can't be saved either.
+        invalid: e.errorCount > 0 || (m === "tasks" && taskStore.draftHasProblems(e.file.path)),
       })),
     ),
     ...proxyStore.dirtyEntries().map((e) => ({

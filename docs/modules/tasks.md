@@ -149,6 +149,7 @@ The user doesn't edit tasks one row at a time. They think of a task file as a **
 ### Writing the file
 - Saving a build replaces the file's task rows. The header, BOM and line endings stay as they are, and unparseable lines are kept (still flagged).
 - Builder edits show as unsaved changes in the status line. **Save** puts the build in the file and writes it with a backup, in one step. (Changed on 2026-12-11: there used to be a separate "Apply to file" that made the build an unsaved change, then Save.)
+- **Builder edits are an unsaved change like any other** (2026-12-11, at the user's request): they stay when you leave the file or switch to Raw rows, until they're saved, discarded, or dropped when closing the app (which asks Save all / Discard / Cancel). The file gets the unsaved dot, is listed under Unsaved changes (marked as having errors while the plan has problems), and is written by Save all. The plan is kept in the `TaskStore` as a draft per file (`setDraft`, `getDraft`): a draft makes the entry dirty without changing its rows, `save` puts the draft's rows in the file first, a draft with problems isn't saved, and discard, restoring a backup, a forced reload and forget drop it. A plan that gives the file's own counts isn't a draft.
 - While the build differs from the file, the counts show before → after for each value.
 - The builder is disabled for read-only files (wrong header).
 

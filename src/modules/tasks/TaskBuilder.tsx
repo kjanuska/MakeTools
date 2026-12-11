@@ -37,8 +37,6 @@ const BUILDER_CELLS: Partial<Record<SplitField, CellType<TaskContext>>> = {
 
 /** The builder's state, for the file's Save button. */
 export interface BuildDraft {
-  /** The plan differs from the one it started from. */
-  edited: boolean;
   plan: BuildPlan;
   /** The rows the plan gives; null while it has problems. */
   rows: string[][] | null;
@@ -455,13 +453,11 @@ export function TaskBuilder({ initial, actionsSlot, ctx, ui, before, onDraft }: 
   const total = planTotal(plan);
   const changed = !!after && JSON.stringify(after) !== JSON.stringify(before);
   const problemsRef = useRef<HTMLUListElement>(null);
-  const edited = plan !== initial;
-
   const onDraftRef = useRef(onDraft);
   onDraftRef.current = onDraft;
   useEffect(() => {
-    onDraftRef.current?.({ edited, plan, rows, changed });
-  }, [edited, plan, rows, changed]);
+    onDraftRef.current?.({ plan, rows, changed });
+  }, [plan, rows, changed]);
 
   const actions = (
     <>
