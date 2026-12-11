@@ -28,6 +28,13 @@ export interface TableSchema<Ctx = unknown> {
    * base, so the fixes aren't marked per cell, but the file is dirty until saved.
    */
   fixOnLoad?(doc: TableDoc): TableDoc;
+  /**
+   * Fixes applied after `fixOnLoad` that don't change what the file means
+   * (e.g. extra spaces). Like `fixOnLoad` they aren't marked per cell, but
+   * they alone don't make the file dirty: they're written the next time the
+   * file is saved for another reason.
+   */
+  quietFixOnLoad?(doc: TableDoc): TableDoc;
   /** Cleanup applied right before saving (e.g. whitespace left by typing). */
   cleanBeforeSave?(doc: TableDoc): TableDoc;
 }

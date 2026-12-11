@@ -94,7 +94,7 @@ describe("task overview", () => {
 });
 
 describe("automatic fixes", () => {
-  it("cleans input spaces and joins broken lines silently, as unsaved changes", async () => {
+  it("cleans input spaces and joins broken lines silently; the joined line is an unsaved change", async () => {
     const text =
       `${H}\n${task({ input: "12345678901234 12345678901234 " })}\n` +
       `25,ALL,wealth,example,"box logo -tee\n",random,random,kith.com,preload,1,3000\n`;
@@ -113,6 +113,30 @@ describe("automatic fixes", () => {
     expect(disk.get(`${ROOT}\\task\\t.csv`)).toBe(
       taskFile([task({ input: "12345678901234 12345678901234" }), task({ input: "box logo -tee" })]),
     );
+  });
+
+  it("input spaces alone are cleaned quietly: no unsaved changes, written with the next save", async () => {
+    const text = `${H}\n${task({ input: "  hoodie  black " })}\n${task({ input: "tee" })}\n`;
+    const { disk, saves } = backend({ "t.csv": text });
+    await openTaskFile();
+    expect(cell(1, "input").value).toBe("hoodie black");
+    expect(status()).not.toContain("Unsaved changes");
+    expect(screen.getByRole("button", { name: fileItem("t") }).textContent).not.toContain("●");
+    expect(btn("Save").disabled).toBe(true);
+    // An edit makes it dirty; discarding it leaves only the quiet fix again.
+    type(2, "delay", "4500");
+    expect(status()).toContain("Unsaved changes");
+    fireEvent.click(btn("Discard changes"));
+    await waitFor(() => expect(status()).not.toContain("Unsaved changes"));
+    expect(saves()).toHaveLength(0);
+    // Saving another edit writes the cleanup too.
+    type(2, "delay", "4500");
+    fireEvent.click(btn("Save"));
+    await waitFor(() => expect(saves()).toHaveLength(1));
+    expect(disk.get(`${ROOT}\\task\\t.csv`)).toBe(
+      taskFile([task({ input: "hoodie black" }), task({ input: "tee", delay: "4500" })]),
+    );
+    expect(status()).not.toContain("Unsaved changes");
   });
 
   it("a clean file opens without unsaved changes", async () => {

@@ -31,7 +31,9 @@ Confirmed with the user and checked on the 78 current files (structure only):
 - New task files: header + LF + trailing newline, no BOM, matching the current files.
 
 ### Automatic fixes (confirmed with the user)
-These two cases are the exception to "rows you didn't edit are never changed". They're applied **silently** when a file is opened, as unsaved changes with no per-cell mark. The file does show under Unsaved changes, because the fix only reaches make-engine once saved.
+These two cases are the exception to "rows you didn't edit are never changed". They're applied **silently** when a file is opened, with no per-cell mark.
+- **Quiet fix (whitespace, 2026-12-11, at the user's request):** it doesn't change what make-engine does, so on its own it doesn't mark the file as unsaved. It's written the next time the file is saved for another reason. Discard keeps it, since it's applied on every open anyway.
+- **Unsaved change (split line):** a rejoined line changes what make-engine reads, so the file shows under Unsaved changes until it's saved.
 1. **Whitespace in `input`:** leading and trailing spaces are removed, and runs of spaces become a single space. The same cleanup runs when you leave an `input` cell after editing it. This affects 1,009 rows in the current files.
 2. **A quoted value split across lines** (e.g. `drift.csv`): if a line opens a `"` that closes on a following line, and joining those lines gives exactly 11 values, they're joined into one line. The quotes are removed and the line break becomes a space, and then the whitespace cleanup applies. Anything that doesn't fit that pattern stays as unparseable lines and is flagged.
 

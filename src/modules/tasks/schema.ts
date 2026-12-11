@@ -88,6 +88,9 @@ export const TASK_SCHEMA: TableSchema<TaskContext> = {
     return values;
   },
   validate: validateTasks,
-  fixOnLoad: (doc) => cleanInputs(joinBrokenLines(doc)),
+  // Rejoining a split row changes what make-engine reads, so it's an unsaved
+  // change; trimming input spaces doesn't, so it waits for the next save.
+  fixOnLoad: joinBrokenLines,
+  quietFixOnLoad: cleanInputs,
   cleanBeforeSave: cleanInputs,
 };

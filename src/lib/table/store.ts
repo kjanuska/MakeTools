@@ -18,6 +18,11 @@ export interface DocEntry {
   original: ReadonlyMap<number, readonly string[]>;
   doc: TableDoc;
   serialized: string;
+  /**
+   * `loaded` with only its quiet fixes applied (see `quietFixOnLoad`). A doc
+   * that serializes to this has no changes that need saving.
+   */
+  quietText: string;
   dirty: boolean;
   errors: ValidationErrors<string>;
   /** Validation errors; 0 for read-only files (wrong header). */
@@ -81,15 +86,21 @@ export class TableStore<Ctx = unknown> {
   protected pendingChanged(path: string): void {
     const e = this.entries.get(path);
     if (e) {
-      const dirty = e.serialized !== e.loaded.text || this.hasPending(path);
+      const dirty = this.needsSave(e.serialized, e.loaded, e.quietText, path);
       if (dirty !== e.dirty) this.entries.set(path, { ...e, dirty });
     }
     this.changed();
   }
 
+  /** Unsaved: the doc differs from the file other than by quiet fixes, or there are pending changes. */
+  private needsSave(serialized: string, loaded: TextFile, quietText: string, path: string): boolean {
+    return (serialized !== loaded.text && serialized !== quietText) || this.hasPending(path);
+  }
+
   private makeEntry(
     file: FileEntry,
     loaded: TextFile,
+    quietText: string,
     base: TableDoc,
     original: ReadonlyMap<number, readonly string[]>,
     doc: TableDoc,
@@ -103,24 +114,40 @@ export class TableStore<Ctx = unknown> {
       original,
       doc,
       serialized,
-      dirty: serialized !== loaded.text || this.hasPending(file.path),
+      quietText,
+      dirty: this.needsSave(serialized, loaded, quietText, file.path),
       errors,
       errorCount: countErrors(errors),
     };
   }
 
   /** A fresh entry whose base is `doc` itself (nothing changed yet). */
-  private freshEntry(file: FileEntry, loaded: TextFile, doc: TableDoc): DocEntry {
-    return this.makeEntry(file, loaded, doc, originalValues(doc), doc);
+  private freshEntry(file: FileEntry, loaded: TextFile): DocEntry {
+    const { doc, quietText } = this.parseLoaded(loaded.text);
+    return this.makeEntry(file, loaded, quietText, doc, originalValues(doc), doc);
   }
 
   private withDoc(e: DocEntry, doc: TableDoc): DocEntry {
-    return this.makeEntry(e.file, e.loaded, e.base, e.original, doc);
+    return this.makeEntry(e.file, e.loaded, e.quietText, e.base, e.original, doc);
   }
 
   private parse(text: string): TableDoc {
-    const doc = parseTable(this.schema.format, text);
-    return doc.headerOk && this.schema.fixOnLoad ? this.schema.fixOnLoad(doc) : doc;
+    return this.parseLoaded(text).doc;
+  }
+
+  /**
+   * Parses a file's text with its automatic fixes applied, and gives the text
+   * as it is with only the quiet fixes applied.
+   */
+  private parseLoaded(text: string): { doc: TableDoc; quietText: string } {
+    const raw = parseTable(this.schema.format, text);
+    if (!raw.headerOk) return { doc: raw, quietText: text };
+    const { fixOnLoad, quietFixOnLoad } = this.schema;
+    const loud = fixOnLoad ? fixOnLoad(raw) : raw;
+    if (!quietFixOnLoad) return { doc: loud, quietText: text };
+    const doc = quietFixOnLoad(loud);
+    const quietOnly = loud === raw ? doc : quietFixOnLoad(raw);
+    return { doc, quietText: quietOnly === raw ? text : serializeTable(this.schema.format, quietOnly) };
   }
 
   getContext(): Ctx {
@@ -167,7 +194,7 @@ export class TableStore<Ctx = unknown> {
       if (current?.dirty && !force && !this.onlyAutoFixed(current)) return; // edited while reading
       // Unchanged on disk: keep the parsed rows (and their ids, so selections survive).
       if (current && !force && current.loaded.text === loaded.text && !this.loadErrors.has(file.path)) return;
-      this.entries.set(file.path, this.freshEntry(file, loaded, this.parse(loaded.text)));
+      this.entries.set(file.path, this.freshEntry(file, loaded));
       this.loadErrors.delete(file.path);
     } catch (e) {
       if (!this.entries.get(file.path)?.dirty) this.entries.delete(file.path);
@@ -279,9 +306,10 @@ export class TableStore<Ctx = unknown> {
       if (verified) {
         // The saved doc becomes the new base, keeping row ids (and selections).
         // Edits made while saving stay as unsaved changes on top of it.
-        this.entries.set(path, this.makeEntry(e.file, after, e.doc, originalValues(e.doc), latest.doc));
+        // What was written is already fixed, so it has no quiet fixes left.
+        this.entries.set(path, this.makeEntry(e.file, after, after.text, e.doc, originalValues(e.doc), latest.doc));
       } else {
-        this.entries.set(path, this.freshEntry(e.file, after, this.parse(after.text)));
+        this.entries.set(path, this.freshEntry(e.file, after));
       }
       this.changed();
       return { ok: true, verified };
