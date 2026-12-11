@@ -85,7 +85,7 @@ async fn search_log(app: AppHandle, path: String, query: String) -> Result<logs:
         let Some(re) = logs::matcher(&query) else {
             return Ok(logs::SearchResult { matches: vec![], line_count: 0 });
         };
-        idx.search(&mut std::fs::File::open(&path)?, &re, &|| !c.is_current_search(generation))
+        idx.search(|| std::fs::File::open(&path), &re, &|| !c.is_current_search(generation))
     })
     .await
 }

@@ -473,36 +473,49 @@ impl LogIndex {
 
     /// Which entries have lines matching `re` (anywhere in the line). Stops with
     /// an error if `cancelled` turns true (a newer search started).
-    pub fn search<R: Read + Seek>(&self, file: &mut R, re: &Regex, cancelled: &dyn Fn() -> bool) -> io::Result<SearchResult> {
+    ///
+    /// The file is read in chunks of whole lines (about SEARCH_CHUNK bytes), each
+    /// scanned in one pass: only where a match is found is its line looked up.
+    /// Chunks are shared out over several threads, each with its own handle
+    /// from `open`.
+    pub fn search<R, F>(&self, open: F, re: &Regex, cancelled: &(dyn Fn() -> bool + Sync)) -> io::Result<SearchResult>
+    where
+        R: Read + Seek,
+        F: Fn() -> io::Result<R> + Sync,
+    {
+        let chunks = self.chunks(SEARCH_CHUNK);
+        let next = AtomicU64::new(0);
+        let threads = std::thread::available_parallelism().map_or(1, |n| n.get()).clamp(1, SEARCH_THREADS).min(chunks.len().max(1));
+        let results: Vec<io::Result<(Vec<u32>, u64)>> = std::thread::scope(|scope| {
+            let workers: Vec<_> = (0..threads)
+                .map(|_| {
+                    scope.spawn(|| -> io::Result<(Vec<u32>, u64)> {
+                        let mut file = open()?;
+                        let mut counts = vec![0u32; self.entries.len()];
+                        let mut total = 0u64;
+                        let mut buf = Vec::new();
+                        loop {
+                            let k = next.fetch_add(1, Ordering::Relaxed) as usize;
+                            let Some(&(first, end)) = chunks.get(k) else { break };
+                            if cancelled() {
+                                return Err(io::Error::new(io::ErrorKind::Interrupted, "search cancelled"));
+                            }
+                            total += self.search_chunk(&mut file, &mut buf, first, end, re, &mut counts)?;
+                        }
+                        Ok((counts, total))
+                    })
+                })
+                .collect();
+            workers.into_iter().map(|w| w.join().expect("search thread panicked")).collect()
+        });
         let mut counts = vec![0u32; self.entries.len()];
-        let mut total: u64 = 0;
-        const CHUNK: usize = 8 << 20;
-        let n = self.line_start.len();
-        let mut i = 0;
-        let mut buf = Vec::new();
-        while i < n {
-            if cancelled() {
-                return Err(io::Error::new(io::ErrorKind::Interrupted, "search cancelled"));
+        let mut total = 0u64;
+        for r in results {
+            let (c, t) = r?;
+            for (sum, n) in counts.iter_mut().zip(c) {
+                *sum += n;
             }
-            // A run of whole lines of about CHUNK bytes, read at once; each line is matched on its own.
-            let first = i;
-            let from = self.line_start[first];
-            let mut j = i;
-            while j < n && (self.line_start[j] - from) < CHUNK as u64 {
-                j += 1;
-            }
-            let to = self.line_start[j - 1] + self.line_len[j - 1] as u64;
-            buf.resize((to - from) as usize, 0);
-            file.seek(SeekFrom::Start(from))?;
-            file.read_exact(&mut buf)?;
-            for l in first..j {
-                let s = (self.line_start[l] - from) as usize;
-                if re.is_match(&buf[s..s + self.line_len[l] as usize]) {
-                    counts[self.line_entry[l] as usize] += 1;
-                    total += 1;
-                }
-            }
-            i = j;
+            total += t;
         }
         Ok(SearchResult {
             matches: self
@@ -515,7 +528,64 @@ impl LogIndex {
             line_count: total,
         })
     }
+
+    /// Runs of whole lines, each about `size` bytes (at least one line): (first line, end line).
+    fn chunks(&self, size: u64) -> Vec<(usize, usize)> {
+        let n = self.line_start.len();
+        let mut out = Vec::new();
+        let mut i = 0;
+        while i < n {
+            let from = self.line_start[i];
+            // The first line at or past from + size, but always at least one line.
+            let end = (i + 1).max(i + self.line_start[i..].partition_point(|&s| s < from + size));
+            out.push((i, end));
+            i = end;
+        }
+        out
+    }
+
+    /// Counts the matching lines of lines `first..end`, read at once; returns how many matched.
+    fn search_chunk<R: Read + Seek>(
+        &self,
+        file: &mut R,
+        buf: &mut Vec<u8>,
+        first: usize,
+        end: usize,
+        re: &Regex,
+        counts: &mut [u32],
+    ) -> io::Result<u64> {
+        let from = self.line_start[first];
+        let to = self.line_start[end - 1] + self.line_len[end - 1] as u64;
+        buf.resize((to - from) as usize, 0);
+        file.seek(SeekFrom::Start(from))?;
+        file.read_exact(buf)?;
+        let starts = &self.line_start[first..end];
+        let mut total = 0;
+        let mut pos = 0;
+        while pos < buf.len() {
+            let Some(m) = re.find_at(buf, pos) else { break };
+            let at = from + m.start() as u64;
+            // The line the match starts in: the last one starting at or before it.
+            let l = first + starts.partition_point(|&s| s <= at) - 1;
+            let line_end = self.line_start[l] + self.line_len[l] as u64;
+            if at >= line_end || from + m.end() as u64 > line_end {
+                // In the line endings or skipped empty lines between lines (or past the line): not a line's text.
+                pos = m.start() + 1;
+                continue;
+            }
+            counts[self.line_entry[l] as usize] += 1;
+            total += 1;
+            // A line counts once: go on from the next line.
+            pos = (line_end - from) as usize;
+        }
+        Ok(total)
+    }
 }
+
+/// Bytes read and scanned at once by a search.
+const SEARCH_CHUNK: u64 = 8 << 20;
+/// At most this many threads search a log.
+const SEARCH_THREADS: usize = 8;
 
 fn modified_ms(meta: &std::fs::Metadata) -> u64 {
     meta.modified()

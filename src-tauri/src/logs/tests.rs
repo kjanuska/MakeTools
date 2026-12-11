@@ -387,7 +387,7 @@ fn timeline_with_a_search_has_only_matching_lines() {
 
 fn search(text: &str, q: &str) -> SearchResult {
     let idx = index(text, NAME);
-    idx.search(&mut Cursor::new(text.as_bytes()), &matcher(q).unwrap(), &|| false).unwrap()
+    idx.search(|| Ok(Cursor::new(text.as_bytes())), &matcher(q).unwrap(), &|| false).unwrap()
 }
 
 #[test]
@@ -436,7 +436,7 @@ fn search_reads_across_chunks() {
 fn search_stops_when_cancelled() {
     let text = crlf(&[task("10:00:00.000", "TASK-0001", "a")]);
     let idx = index(&text, NAME);
-    let r = idx.search(&mut Cursor::new(text.as_bytes()), &matcher("a").unwrap(), &|| true);
+    let r = idx.search(|| Ok(Cursor::new(text.as_bytes())), &matcher("a").unwrap(), &|| true);
     assert_eq!(r.unwrap_err().kind(), io::ErrorKind::Interrupted);
 }
 
@@ -498,7 +498,7 @@ fn reading_never_writes() {
     let idx = cache.index(&path.to_string_lossy()).unwrap();
     let mut f = File::open(&path).unwrap();
     idx.timeline(&mut f, EntryKind::Task, "TASK-0001", None).unwrap();
-    idx.search(&mut f, &matcher("a").unwrap(), &|| false).unwrap();
+    idx.search(|| File::open(&path), &matcher("a").unwrap(), &|| false).unwrap();
     assert_eq!(std::fs::read(&path).unwrap(), bytes.as_bytes());
     assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
 }
@@ -552,7 +552,7 @@ fn example_logs_index_every_line_once() {
             assert!(g.iter().all(|g| !g.continuation), "{name} {}", e.id);
         }
         let t1 = std::time::Instant::now();
-        let r = idx.search(&mut f, &matcher("cloudflare").unwrap(), &|| false).unwrap();
+        let r = idx.search(|| File::open(&path), &matcher("cloudflare").unwrap(), &|| false).unwrap();
         let text = String::from_utf8_lossy(&bytes).to_lowercase();
         assert_eq!(r.line_count, text.lines().filter(|l| l.contains("cloudflare")).count() as u64, "{name}");
         eprintln!("{name}: {non_empty} lines, indexed in {took:?}, searched in {:?}", t1.elapsed());
@@ -579,7 +579,7 @@ fn big_log() {
     let g = idx.timeline(&mut f, biggest.kind, &biggest.id, None).unwrap();
     let timeline = t1.elapsed();
     let t2 = std::time::Instant::now();
-    let r = idx.search(&mut f, &matcher("cloudflare").unwrap(), &|| false).unwrap();
+    let r = idx.search(|| File::open(&path), &matcher("cloudflare").unwrap(), &|| false).unwrap();
     let searched = t2.elapsed();
     eprintln!(
         "{} MB, {} lines, {} entries: indexed in {indexed:?}, index {} MB; biggest entry {} ({} lines -> {} groups) in {timeline:?}; search ({} lines) in {searched:?}",
@@ -608,5 +608,66 @@ fn dump_examples() {
         let lines: Vec<_> = s.entries.iter().map(|e| idx.lines(&mut f, e.kind, &e.id, None, 0, u32::MAX).unwrap()).collect();
         let json = serde_json::json!({ "summary": s, "timelines": timelines, "lines": lines });
         std::fs::write(dir.join(format!("{}.json", path.file_name().unwrap().to_string_lossy())), json.to_string()).unwrap();
+    }
+}
+
+#[test]
+fn search_chunks_cover_every_line_once() {
+    let lines: Vec<String> = (0..500).map(|i| task(&format!("10:00:00.{:03}", i % 1000), "TASK-0001", &"z".repeat(i % 90))).collect();
+    let text = crlf(&lines);
+    let idx = index(&text, NAME);
+    for size in [1, 50, 333, 4096, 1 << 30] {
+        let chunks = idx.chunks(size);
+        let mut next = 0;
+        for &(first, end) in &chunks {
+            assert_eq!(first, next, "size {size}");
+            assert!(end > first);
+            next = end;
+        }
+        assert_eq!(next, 500, "size {size}");
+    }
+    assert_eq!(idx.chunks(1 << 30).len(), 1);
+    assert!(index("", NAME).chunks(10).is_empty());
+}
+
+#[test]
+fn search_counts_the_same_as_checking_each_line() {
+    // Empty lines, mixed endings, a BOM, matches at the start and end of lines and next to line endings.
+    let mut text = String::from("\u{feff}");
+    for i in 0..4000 {
+        let msg = match i % 9 {
+            0 => "needle at the end needle".to_string(),
+            1 => "Needle".to_string(),
+            2 => format!("no match {i}"),
+            3 => "nee dle".to_string(),
+            4 => "xNEEDLEx and needle again".to_string(),
+            _ => format!("filler {}", "n".repeat(i % 40)),
+        };
+        text += &task(&format!("10:{:02}:{:02}.000", (i / 60) % 60, i % 60), &format!("TASK-{:04}", i % 13), &msg);
+        text += if i % 3 == 0 { "\r\n" } else { "\n" };
+        if i % 17 == 0 {
+            text += "\r\n\n";
+        }
+        if i % 101 == 0 {
+            text += "needle in a continuation line\n";
+        }
+    }
+    let idx = index(&text, NAME);
+    for q in ["needle", "NEEDLE", "e\u{20}dle", "dle", "10:0", "]| > n", "task-0003", "zzz"] {
+        let re = matcher(q).unwrap();
+        let r = idx.search(|| Ok(Cursor::new(text.as_bytes())), &re, &|| false).unwrap();
+        // The slow way: each line's bytes, read back, matched on their own.
+        let mut want = vec![0u32; idx.entries.len()];
+        let mut f = Cursor::new(text.as_bytes());
+        for (e, n) in idx.entries.iter().zip(want.iter_mut()) {
+            for b in idx.read_lines(&mut f, &e.lines).unwrap() {
+                if re.is_match(&b) {
+                    *n += 1;
+                }
+            }
+        }
+        let got: Vec<u32> = idx.entries.iter().map(|e| r.matches.iter().find(|m| m.id == e.id && m.kind == e.kind).map_or(0, |m| m.count)).collect();
+        assert_eq!(got, want, "{q}");
+        assert_eq!(r.line_count, want.iter().map(|&n| n as u64).sum::<u64>(), "{q}");
     }
 }

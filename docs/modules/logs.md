@@ -57,6 +57,7 @@ Logs of 2 GB are normal ("if running for hours with lots of tasks"). The first b
 - The last 2 opened logs stay indexed. A log is indexed again when its size or modified time changed.
 - Typing in the search waits 250 ms for a pause, and a newer search stops the one still running. The last result stays shown with "Searching…" until the new one is in.
 - Measured on a 2 GB log (the 109 MB example repeated 18 times): indexed in 1.9 s, the biggest task (27k lines) shown in 0.3 s, search in 0.65 s. On the 109 MB example: indexed in 0.11 s.
+- **Faster search (2026-12-11, the user found it slow on big logs):** each 8 MB chunk is scanned in one pass, and a line is looked up only where a match is found, instead of matching 11 million lines one by one. Chunks are shared over up to 8 threads. Dev builds (`npm run tauri dev`) are now optimized too (`[profile.dev]` opt-level 1, dependencies 3): unoptimized, a search was about 7× slower and the regex about 25×. On the 3 GB test log (11M lines, 1.5M matching "cloudflare"): 1.36 s → 0.49 s. A test checks the counts against matching each line on its own.
 - The Rust parser was checked against the earlier TypeScript one on all 5 example logs (406,641 lines): identical entries, sites, times, lines and collapsed groups. The TypeScript parser was then removed.
 
 ## Build notes (2026-12-11)
