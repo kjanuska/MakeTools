@@ -49,7 +49,7 @@ export interface LogEntry {
 export interface ParsedLog {
   /** Start of the log from its file name (wall-clock ms), or null if the name has no date. */
   startMs: number | null;
-  /** Program entries, then tasks; each group newest (by last line) first. */
+  /** Program entries (newest by last line first), then tasks in number order (TASK-0001, TASK-0002 … TASK-0254). */
   entries: LogEntry[];
   lineCount: number;
 }
@@ -139,12 +139,18 @@ export function parseLog(text: string, fileName: string): ParsedLog {
   for (const e of unsorted) e.lines.sort((a, b) => a.ms - b.ms);
 
   const newestFirst = (a: LogEntry, b: LogEntry) => b.lastMs - a.lastMs || a.id.localeCompare(b.id);
+  const byTaskNumber = (a: LogEntry, b: LogEntry) => compareTaskIds(a.id, b.id);
   const all = [...entries.values()].map(({ siteSet: _, ...e }) => e as LogEntry);
   return {
     startMs,
-    entries: [...all.filter((e) => e.kind === "program").sort(newestFirst), ...all.filter((e) => e.kind === "task").sort(newestFirst)],
+    entries: [...all.filter((e) => e.kind === "program").sort(newestFirst), ...all.filter((e) => e.kind === "task").sort(byTaskNumber)],
     lineCount: all.reduce((n, e) => n + e.lines.length, 0),
   };
+}
+
+/** Task IDs in number order: TASK-2 before TASK-0010, whatever the zero padding; other text in plain order. */
+export function compareTaskIds(a: string, b: string): number {
+  return a.localeCompare(b, "en", { numeric: true }) || (a < b ? -1 : a > b ? 1 : 0);
 }
 
 /** Back-to-back lines with the same level and message, shown as one row. */

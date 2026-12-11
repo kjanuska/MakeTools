@@ -3,6 +3,7 @@ import {
   DAY_MS,
   PREAMBLE_ID,
   collapseRepeats,
+  compareTaskIds,
   entryKey,
   formatLogStart,
   formatLogTime,
@@ -192,7 +193,7 @@ describe("parseLog", () => {
     expect(log.entries[0].lines[0].ms).toBe(10 * 3600 * 1000);
   });
 
-  it("lists program entries first, then tasks, each newest first", () => {
+  it("lists program entries first (newest first), then tasks in number order", () => {
     const text = crlf(
       prog("10:00:00.000", "CsvUtil", "x"),
       task("10:00:01.000", "TASK-0003", "a"),
@@ -201,7 +202,7 @@ describe("parseLog", () => {
       task("10:00:04.000", "TASK-0002", "a"),
       task("10:00:05.000", "TASK-0003", "b"),
     );
-    expect(parseLog(text, NAME).entries.map((e) => e.id)).toEqual(["Webhook", "CsvUtil", "TASK-0003", "TASK-0002", "TASK-0001"]);
+    expect(parseLog(text, NAME).entries.map((e) => e.id)).toEqual(["Webhook", "CsvUtil", "TASK-0001", "TASK-0002", "TASK-0003"]);
   });
 
   it("keeps a task and a program source with the same name apart", () => {
@@ -213,6 +214,18 @@ describe("parseLog", () => {
   it("parses the real separator only: a line with no ' > ' is unparseable", () => {
     const text = crlf(task("10:00:00.000", "TASK-0001", "a"), "[10:00:00.100][INFO]|[s][TASK-0002]|no arrow");
     expect(byId(text, "TASK-0001").lines.map((l) => l.continuation)).toEqual([false, true]);
+  });
+});
+
+describe("compareTaskIds", () => {
+  it("orders by the number, whatever the padding", () => {
+    const ids = ["TASK-0254", "TASK-10", "TASK-0002", "TASK-0100", "TASK-1", "TASK-0099"];
+    expect([...ids].sort(compareTaskIds)).toEqual(["TASK-1", "TASK-0002", "TASK-10", "TASK-0099", "TASK-0100", "TASK-0254"]);
+  });
+  it("gives a fixed order for IDs with the same number", () => {
+    expect(compareTaskIds("TASK-01", "TASK-1")).not.toBe(0);
+    expect(Math.sign(compareTaskIds("TASK-01", "TASK-1"))).toBe(-Math.sign(compareTaskIds("TASK-1", "TASK-01")));
+    expect(compareTaskIds("TASK-0001", "TASK-0001")).toBe(0);
   });
 });
 

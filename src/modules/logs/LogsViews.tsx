@@ -155,25 +155,37 @@ function LogBody({ log, query }: { log: ParsedLog; query: string }) {
   const deferred = useDeferredValue(query);
   const re = useMemo(() => searchMatcher(deferred), [deferred]);
   const result = useMemo(() => (re ? searchLog(log, re) : null), [log, re]);
+  // Program entries (CsvUtil, Webhook, …) are hidden until asked for.
+  const [showProgram, setShowProgram] = useState(false);
+  const listed = useMemo(() => (showProgram ? log.entries : log.entries.filter((e) => e.kind === "task")), [log, showProgram]);
   const shown = useMemo(
-    () => (result ? log.entries.filter((e) => result.matches.has(entryKey(e))) : log.entries),
-    [log, result],
+    () => (result ? listed.filter((e) => result.matches.has(entryKey(e))) : listed),
+    [listed, result],
   );
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
-  const selected = selectedKey === null ? undefined : log.entries.find((e) => entryKey(e) === selectedKey);
+  const selected = selectedKey === null ? undefined : listed.find((e) => entryKey(e) === selectedKey);
   const [onlyMatching, setOnlyMatching] = useState(true);
   const tasks = log.entries.filter((e) => e.kind === "task").length;
+  const programs = log.entries.length - tasks;
+  const matchingLines = result ? shown.reduce((n, e) => n + (result.matches.get(entryKey(e)) ?? 0), 0) : 0;
+  const what = showProgram ? (["entry", "entries"] as const) : (["task", "tasks"] as const);
 
   return (
     <>
-      <p className="muted log-summary" role="status">
-        {result
-          ? `${plural(result.lineCount, "matching line", "matching lines")} in ${plural(shown.length, "entry", "entries")}`
-          : `${plural(tasks, "task", "tasks")}, ${plural(log.lineCount, "line", "lines")}`}
-      </p>
+      <div className="log-summary">
+        <span className="muted" role="status">
+          {result
+            ? `${plural(matchingLines, "matching line", "matching lines")} in ${plural(shown.length, what[0], what[1])}`
+            : plural(tasks, "task", "tasks")}
+        </span>
+        <label>
+          <input type="checkbox" checked={showProgram} onChange={(e) => setShowProgram(e.target.checked)} /> Show program
+          entries{programs > 0 && ` (${programs.toLocaleString("en-US")})`}
+        </label>
+      </div>
       <div className="log-body">
         <div className="log-pane log-entries-pane">
-          <EntryTable entries={shown} startMs={log.startMs} selectedKey={selectedKey} onSelect={setSelectedKey} />
+          <EntryTable entries={shown} selectedKey={selected ? selectedKey : null} onSelect={setSelectedKey} />
         </div>
         <div className="log-pane log-lines-pane">
           {selected ? (
@@ -201,12 +213,11 @@ const timeRange = (first: number, last: number, startMs: number | null, withMs: 
 
 interface EntryTableProps {
   entries: readonly LogEntry[];
-  startMs: number | null;
   selectedKey: string | null;
   onSelect: (key: string) => void;
 }
 
-const EntryTable = memo(function EntryTable({ entries, startMs, selectedKey, onSelect }: EntryTableProps) {
+const EntryTable = memo(function EntryTable({ entries, selectedKey, onSelect }: EntryTableProps) {
   if (entries.length === 0) return <p className="muted">Nothing matches.</p>;
   return (
     <table className="overview-table log-table" aria-label="Tasks">
@@ -214,12 +225,11 @@ const EntryTable = memo(function EntryTable({ entries, startMs, selectedKey, onS
         <tr>
           <th>Task</th>
           <th>Site</th>
-          <th>Time</th>
         </tr>
       </thead>
       <VirtualBody
         items={entries}
-        colSpan={3}
+        colSpan={2}
         renderRow={(e) => {
           const key = entryKey(e);
           return (
@@ -235,7 +245,6 @@ const EntryTable = memo(function EntryTable({ entries, startMs, selectedKey, onS
                 </button>
               </td>
               <td>{e.kind === "program" ? <span className="muted">Program</span> : e.sites.join(", ")}</td>
-              <td className="log-time">{timeRange(e.firstMs, e.lastMs, startMs, false)}</td>
             </tr>
           );
         }}

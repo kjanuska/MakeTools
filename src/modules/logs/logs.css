@@ -28,10 +28,6 @@
   min-width: 320px;
 }
 
-.log-summary {
-  margin: 6px 0;
-}
-
 .log-body {
   flex: 1;
   min-height: 0;
@@ -132,4 +128,12 @@ mark {
 
 .log-line.repeat-line .log-time {
   padding-left: 22px;
+}
+
+.log-summary {
+  margin: 6px 0;
+  display: flex;
+  align-items: baseline;
+  gap: 16px;
+  flex-wrap: wrap;
 }

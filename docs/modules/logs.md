@@ -32,12 +32,13 @@ This was observed in the 5 example logs on 2026-12-11: 406,641 lines, and every 
 
 ## What the tab does
 1. **Logs list.** A Logs tab in the sidebar after Tasks, before Settings. The file list shows every log from every run folder, **newest first** by the start time in its filename (the modified time if the name has none). Each row shows the start date and time and the size; hovering shows `<run>\logs\<file>`. Clicking one opens it at once with the usual loader (`useFileLoad`). Refresh lists again, and a log that grew is read again.
-2. **Tasks in a log.** One row per task: **task ID, site, and its start–end time** (first and last line), with no other stats. Sorted by last line, **newest first**. The site is just a column, not a grouping.
-   - **Program entries:** each program source (`CsvUtil`, `Webhook`, …) is an entry of its own, listed above the tasks (newest first), with "Program" in the site column. It opens the same timeline.
+2. **Tasks in a log.** One row per task: **task ID and site** only, in **number order** (TASK-0001, TASK-0002 … TASK-0254). Above the list there's just the number of tasks ("254 tasks"). The site is a column, not a grouping.
+   - *Changed 2026-12-11 at the user's request:* the first build sorted tasks newest first and had a start–end time column. The time column is gone and tasks are in number order.
+   - **Program entries:** each program source (`CsvUtil`, `Webhook`, …) is an entry of its own, **hidden by default**. A "Show program entries (N)" checkbox lists them above the tasks (newest first), with "Program" in the site column. They open the same timeline. Turning the checkbox off closes an open program entry. Search only covers the entries that are listed.
 3. **One entry's timeline** (beside the list). Clicking a task shows all of its lines in time order, **newest first**: time, level and message. WARN and ERROR are colored. Times show the date only when it's not the log's start day (`Dec 11 00:00:02.000`).
    - **Back-to-back repeats are collapsed:** consecutive lines with the same level and message become one row, `×523` with the time range (first–last). Clicking `×523` expands the individual lines under it, and clicking it again hides them.
 4. **Search per log** (added 2026-12-11 at the user's request: "searches any word in the log files"). A search box above the log finds plain text, case-insensitive, anywhere in a line (message, time, level, site or task ID).
-   - The list shows only entries with a matching line, and the status line says "N matching lines in M entries".
+   - The list shows only entries with a matching line, and the status line says "N matching lines in M tasks" ("entries" while program entries are shown).
    - The open timeline shows only matching lines. An "Only matching lines" checkbox, on by default, brings back the rest. Every match is marked.
    - Ctrl+F (the Find shortcut) focuses the search box while Logs is open, and the Refresh shortcut lists the logs again.
 5. **Settings** has a "Logs folder (.jp)" section with the path and Change folder…. Until it's set, the Logs tab shows "Choose .jp folder".

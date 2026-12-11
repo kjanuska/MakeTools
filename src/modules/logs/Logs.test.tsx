@@ -40,6 +40,7 @@ const NEW_LOG =
   p("23:45:00.000", "CsvUtil", "error building from 'funko.csv'") +
   t("23:45:28.939", "TASK-0001", "init calculation") +
   t("23:45:29.000", "TASK-0002", "init calculation", "INFO", "www-usmint-gov") +
+  t("23:45:30.000", "TASK-0010", "init calculation") +
   t("23:59:59.985", "TASK-0001", "Failed 'x' -> out of stock", "WARN") +
   t("00:00:00.016", "TASK-0001", "Failed 'x' -> out of stock", "WARN") +
   t("00:00:01.000", "TASK-0001", "Failed 'x' -> out of stock", "WARN") +
@@ -147,15 +148,38 @@ describe("Logs tab", () => {
     expect(await screen.findByText(/Couldn't list C:\\nope/)).toBeTruthy();
   });
 
-  it("shows program entries, then tasks newest first, with site and start–end time", async () => {
+  it("lists every task in number order with its site, and only the number of tasks", async () => {
     await openLog("2026-12-10 23:44:52");
+    const head = within(screen.getByRole("table", { name: "Tasks" })).getAllByRole("columnheader");
+    expect(head.map((h) => h.textContent)).toEqual(["Task", "Site"]);
     expect(entryRows()).toEqual([
-      ["Webhook", "Program", "Dec 11 00:00:03"],
-      ["CsvUtil", "Program", "23:45:00"],
-      ["TASK-0001", "us-supreme-com", "23:45:28 – Dec 11 00:00:02"],
-      ["TASK-0002", "www-usmint-gov", "23:45:29"],
+      ["TASK-0001", "us-supreme-com"],
+      ["TASK-0002", "www-usmint-gov"],
+      ["TASK-0010", "us-supreme-com"],
     ]);
-    expect(screen.getByRole("status").textContent).toBe("2 tasks, 8 lines");
+    expect(screen.getByRole("status").textContent).toBe("3 tasks");
+  });
+
+  it("hides program entries until the toggle is on, then lists them above the tasks", async () => {
+    await openLog("2026-12-10 23:44:52");
+    const toggle = screen.getByRole("checkbox", { name: "Show program entries (2)" }) as HTMLInputElement;
+    expect(toggle.checked).toBe(false);
+    expect(screen.queryByRole("button", { name: "CsvUtil" })).toBeNull();
+    fireEvent.click(toggle);
+    expect(entryRows()).toEqual([
+      ["Webhook", "Program"],
+      ["CsvUtil", "Program"],
+      ["TASK-0001", "us-supreme-com"],
+      ["TASK-0002", "www-usmint-gov"],
+      ["TASK-0010", "us-supreme-com"],
+    ]);
+    expect(screen.getByRole("status").textContent).toBe("3 tasks");
+    // Turning it off again closes an open program entry.
+    fireEvent.click(btn("CsvUtil"));
+    expect(screen.getByRole("table", { name: "Lines of CsvUtil" })).toBeTruthy();
+    fireEvent.click(toggle);
+    expect(screen.queryByRole("table", { name: "Lines of CsvUtil" })).toBeNull();
+    expect(screen.getByText("Select a task to see its lines.")).toBeTruthy();
   });
 
   it("shows a task's lines newest first, with back-to-back repeats collapsed and expandable", async () => {
@@ -179,6 +203,7 @@ describe("Logs tab", () => {
 
   it("shows a program entry's lines the same way", async () => {
     await openLog("2026-12-10 23:44:52");
+    fireEvent.click(screen.getByRole("checkbox", { name: /Show program entries/ }));
     fireEvent.click(btn("CsvUtil"));
     expect(lineRows("CsvUtil")).toEqual([["23:45:00.000", "ERROR", "error building from 'funko.csv'"]]);
   });
@@ -187,7 +212,7 @@ describe("Logs tab", () => {
     await openLog("2026-12-10 23:44:52");
     fireEvent.change(screen.getByRole("searchbox", { name: "Search this log" }), { target: { value: "H-CAPTCHA" } });
     await waitFor(() => expect(entryRows().map((r) => r[0])).toEqual(["TASK-0001"]));
-    expect(screen.getByRole("status").textContent).toBe("1 matching line in 1 entry");
+    expect(screen.getByRole("status").textContent).toBe("1 matching line in 1 task");
     fireEvent.click(btn("TASK-0001"));
     // Only the matching lines by default; the match is marked.
     expect(lineRows("TASK-0001")).toEqual([["Dec 11 00:00:02.000", "INFO", "solving checkout h-captcha [1]"]]);
@@ -204,7 +229,17 @@ describe("Logs tab", () => {
     fireEvent.change(box, { target: { value: "nothing like this" } });
     expect(await screen.findByText("Nothing matches.")).toBeTruthy();
     fireEvent.change(box, { target: { value: "" } });
-    await waitFor(() => expect(entryRows()).toHaveLength(4));
+    await waitFor(() => expect(entryRows()).toHaveLength(3));
+  });
+
+  it("searches program entries only while they're shown", async () => {
+    await openLog("2026-12-10 23:44:52");
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search this log" }), { target: { value: "funko" } });
+    expect(await screen.findByText("Nothing matches.")).toBeTruthy();
+    expect(screen.getByRole("status").textContent).toBe("0 matching lines in 0 tasks");
+    fireEvent.click(screen.getByRole("checkbox", { name: /Show program entries/ }));
+    expect(entryRows().map((r) => r[0])).toEqual(["CsvUtil"]);
+    expect(screen.getByRole("status").textContent).toBe("1 matching line in 1 entry");
   });
 
   it("keeps tasks of different logs apart, even with the same ID", async () => {
@@ -262,7 +297,7 @@ describe("LogStore", () => {
     await store.load(NEW);
     await store.load(NEW);
     expect(calls.filter((c) => c === "read_text")).toHaveLength(1);
-    expect(store.get(NEW.path)!.log.entries).toHaveLength(4);
+    expect(store.get(NEW.path)!.log.entries).toHaveLength(5);
     await store.load({ ...NEW, modifiedMs: 5 });
     expect(calls.filter((c) => c === "read_text")).toHaveLength(2);
   });

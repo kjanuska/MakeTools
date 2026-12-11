@@ -43,9 +43,10 @@ describe.skipIf(logs.length === 0)("real logs", () => {
       // Collapsing keeps every line.
       expect(collapseRepeats(e.lines).reduce((n, g) => n + g.lines.length, 0)).toBe(e.lines.length);
     }
-    // Tasks newest first.
+    // Tasks in number order: TASK-0001, TASK-0002, …
     const tasks = log.entries.filter((e) => e.kind === "task");
-    for (let i = 1; i < tasks.length; i++) expect(tasks[i].lastMs <= tasks[i - 1].lastMs).toBe(true);
+    const nums = tasks.map((e) => Number(/\d+/.exec(e.id)![0]));
+    for (let i = 1; i < nums.length; i++) expect(nums[i] > nums[i - 1], tasks[i].id).toBe(true);
     // Search over the whole log stays quick.
     const s0 = performance.now();
     searchLog(log, searchMatcher("cloudflare")!);
