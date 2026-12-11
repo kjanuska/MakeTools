@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import App from "../../App";
 import { pickFolder } from "../../lib/dialogs";
 import type { LogFileEntry } from "../../lib/fs";
+import { searchMatcher, startFromName, type LineGroup, type LogEntry, type LogLine, type LogSummary } from "../../lib/formats/logs";
 import { getLogsPath, getMakebotPath, setLogsPath } from "../../lib/settings";
 import { guardWindowClose } from "../../lib/window";
 import { LogStore, sortLogs } from "./store";
@@ -30,48 +31,111 @@ vi.mock("../../lib/updater", () => ({ currentVersion: vi.fn(async () => "0.1.1")
 const ROOT = "C:\\Makebot";
 const JP = "C:\\Users\\me\\.jp";
 
-const t = (time: string, id: string, msg: string, level = "INFO", site = "us-supreme-com") =>
-  `[${time}][${level}]|[${site}][${id}]| > ${msg}\r\n`;
-const p = (time: string, source: string, msg: string, level = "ERROR") => `[${time}][${level}]|${source}| > ${msg}\r\n`;
+// A stand-in for the Rust log commands (src-tauri/src/logs.rs, tested there) over a few records.
+interface Rec {
+  ms: number;
+  level: string;
+  kind: LogEntry["kind"];
+  id: string;
+  site?: string;
+  message: string;
+}
+const ms = (day: number, h: number, m: number, s: number, milli = 0) => Date.UTC(2026, 11, day, h, m, s, milli);
+const t = (time: number, id: string, message: string, level = "INFO", site = "us-supreme-com"): Rec => ({ ms: time, level, kind: "task", id, site, message });
+const p = (time: number, id: string, message: string, level = "ERROR"): Rec => ({ ms: time, level, kind: "program", id, message });
+const raw = (r: Rec) => `[time][${r.level}]|${r.kind === "task" ? `[${r.site}][${r.id}]` : r.id}| > ${r.message}`;
 
-const OLD_LOG =
-  p("11:16:30.000", "CsvUtil", "old program line") + t("11:16:31.000", "TASK-0001", "old task line", "INFO", "shop-topps-com");
-const NEW_LOG =
-  p("23:45:00.000", "CsvUtil", "error building from 'funko.csv'") +
-  t("23:45:28.939", "TASK-0001", "init calculation") +
-  t("23:45:29.000", "TASK-0002", "init calculation", "INFO", "www-usmint-gov") +
-  t("23:45:30.000", "TASK-0010", "init calculation") +
-  t("23:59:59.985", "TASK-0001", "Failed 'x' -> out of stock", "WARN") +
-  t("00:00:00.016", "TASK-0001", "Failed 'x' -> out of stock", "WARN") +
-  t("00:00:01.000", "TASK-0001", "Failed 'x' -> out of stock", "WARN") +
-  t("00:00:02.000", "TASK-0001", "solving checkout h-captcha [1]") +
-  p("00:00:03.000", "Webhook", "sent", "INFO");
+const OLD_LOG: Rec[] = [p(ms(9, 11, 16, 30), "CsvUtil", "old program line"), t(ms(9, 11, 16, 31), "TASK-0001", "old task line", "INFO", "shop-topps-com")];
+const NEW_LOG: Rec[] = [
+  p(ms(10, 23, 45, 0), "CsvUtil", "error building from 'funko.csv'"),
+  t(ms(10, 23, 45, 28, 939), "TASK-0001", "init calculation"),
+  t(ms(10, 23, 45, 29), "TASK-0002", "init calculation", "INFO", "www-usmint-gov"),
+  t(ms(10, 23, 45, 30), "TASK-0010", "init calculation"),
+  t(ms(10, 23, 59, 59, 985), "TASK-0001", "Failed 'x' -> out of stock", "WARN"),
+  t(ms(11, 0, 0, 0, 16), "TASK-0001", "Failed 'x' -> out of stock", "WARN"),
+  t(ms(11, 0, 0, 1), "TASK-0001", "Failed 'x' -> out of stock", "WARN"),
+  t(ms(11, 0, 0, 2), "TASK-0001", "solving checkout h-captcha [1]"),
+  p(ms(11, 0, 0, 3), "Webhook", "sent", "INFO"),
+];
 
-const logFile = (run: string, name: string, text: string, modifiedMs = 1): LogFileEntry => ({
+function summary(recs: Rec[], name: string): LogSummary {
+  const entries = new Map<string, LogEntry>();
+  for (const r of recs) {
+    const key = `${r.kind}:${r.id}`;
+    const e = entries.get(key) ?? { id: r.id, kind: r.kind, sites: [], firstMs: r.ms, lastMs: r.ms, lineCount: 0 };
+    if (r.site && !e.sites.includes(r.site)) e.sites.push(r.site);
+    e.lastMs = r.ms;
+    e.lineCount++;
+    entries.set(key, e);
+  }
+  const days = new Set(recs.map((r) => Math.floor(r.ms / 86_400_000)));
+  return { startMs: startFromName(name), multiDay: days.size > 1, lineCount: recs.length, entries: [...entries.values()] };
+}
+const linesOf = (recs: Rec[], kind: string, id: string, query: string | null) => {
+  const re = query ? searchMatcher(query) : null;
+  return recs.filter((r) => r.kind === kind && r.id === id && (!re || re.test(raw(r))));
+};
+const toLine = (r: Rec, index: number): LogLine => ({ index, ms: r.ms, level: r.level, message: r.message, continuation: false });
+function timeline(lines: Rec[]): LineGroup[] {
+  const out: LineGroup[] = [];
+  lines.forEach((r, i) => {
+    const g = out[out.length - 1];
+    if (g && g.level === r.level && g.message === r.message) {
+      g.count++;
+      g.lastMs = r.ms;
+    } else out.push({ level: r.level, message: r.message, continuation: false, firstMs: r.ms, lastMs: r.ms, start: i, count: 1 });
+  });
+  return out;
+}
+
+const logFile = (run: string, name: string, recs: Rec[], modifiedMs = 1): LogFileEntry => ({
   name,
   path: `${JP}\\${run}\\logs\\${name}`,
-  size: text.length,
+  size: recs.length * 100,
   modifiedMs,
   run,
 });
 
-let disk: Map<string, { file: LogFileEntry; text: string }>;
+let disk: Map<string, { file: LogFileEntry; recs: Rec[] }>;
 let calls: string[];
+let callArgs: { cmd: string; args: Record<string, unknown> }[];
 
-function backend(files: LogFileEntry[], texts: string[]) {
-  disk = new Map(files.map((f, i) => [f.path, { file: f, text: texts[i] }]));
+function backend(files: LogFileEntry[], logs: Rec[][]) {
+  disk = new Map(files.map((f, i) => [f.path, { file: f, recs: logs[i] }]));
   calls = [];
+  callArgs = [];
   mockIPC((cmd, a) => {
-    const args = a as Record<string, string>;
+    const args = a as Record<string, string & number>;
     calls.push(cmd);
+    callArgs.push({ cmd, args });
+    const log = () => disk.get(args.path)!;
     switch (cmd) {
       case "list_files":
         return [];
       case "list_logs":
         if (args.dir !== JP) throw "no such folder";
         return [...disk.values()].map((d) => d.file);
-      case "read_text":
-        return { text: disk.get(args.path)!.text, lineEnding: "crlf", hasBom: false };
+      case "open_log":
+        return summary(log().recs, log().file.name);
+      case "log_timeline":
+        return timeline(linesOf(log().recs, args.kind, args.id, args.query));
+      case "log_lines":
+        return linesOf(log().recs, args.kind, args.id, args.query)
+          .map(toLine)
+          .slice(args.start, args.start + args.count);
+      case "search_log": {
+        const re = searchMatcher(args.query)!;
+        const matches = new Map<string, { id: string; kind: LogEntry["kind"]; count: number }>();
+        let lineCount = 0;
+        for (const r of log().recs) {
+          if (!re.test(raw(r))) continue;
+          lineCount++;
+          const m = matches.get(r.kind + r.id) ?? { id: r.id, kind: r.kind, count: 0 };
+          m.count++;
+          matches.set(r.kind + r.id, m);
+        }
+        return { matches: [...matches.values()], lineCount };
+      }
       default:
         throw `unexpected command ${cmd}`;
     }
@@ -108,6 +172,12 @@ const entryRows = () =>
     .getAllByRole("row")
     .slice(1)
     .map((r) => within(r).getAllByRole("cell").map((c) => c.textContent));
+
+/** Clicks an entry and waits for its lines (read from Rust). */
+async function openEntry(id: string) {
+  fireEvent.click(btn(id));
+  await screen.findByRole("table", { name: `Lines of ${id}` });
+}
 
 const lineRows = (id: string) =>
   within(screen.getByRole("table", { name: `Lines of ${id}` }))
@@ -175,7 +245,7 @@ describe("Logs tab", () => {
     ]);
     expect(screen.getByRole("status").textContent).toBe("3 tasks");
     // Turning it off again closes an open program entry.
-    fireEvent.click(btn("CsvUtil"));
+    await openEntry("CsvUtil");
     expect(screen.getByRole("table", { name: "Lines of CsvUtil" })).toBeTruthy();
     fireEvent.click(toggle);
     expect(screen.queryByRole("table", { name: "Lines of CsvUtil" })).toBeNull();
@@ -184,7 +254,7 @@ describe("Logs tab", () => {
 
   it("shows a task's lines oldest first, with back-to-back repeats collapsed and expandable", async () => {
     await openLog("2026-12-10 23:44:52");
-    fireEvent.click(btn("TASK-0001"));
+    await openEntry("TASK-0001");
     // The log runs past midnight, so every time has its date.
     expect(lineRows("TASK-0001")).toEqual([
       ["Dec 10 23:45:28.939", "INFO", "init calculation"],
@@ -192,6 +262,7 @@ describe("Logs tab", () => {
       ["Dec 11 00:00:02.000", "INFO", "solving checkout h-captcha [1]"],
     ]);
     fireEvent.click(btn("Show 3 repeated lines"));
+    await waitFor(() => expect(lineRows("TASK-0001")).toHaveLength(6));
     expect(lineRows("TASK-0001").slice(1, 5)).toEqual([
       ["Dec 10 23:59:59.985 – Dec 11 00:00:01.000", "WARN", "×3 Failed 'x' -> out of stock"],
       ["Dec 10 23:59:59.985", "WARN", "Failed 'x' -> out of stock"],
@@ -205,7 +276,7 @@ describe("Logs tab", () => {
   it("shows a program entry's lines the same way", async () => {
     await openLog("2026-12-10 23:44:52");
     fireEvent.click(screen.getByRole("checkbox", { name: /Show program entries/ }));
-    fireEvent.click(btn("CsvUtil"));
+    await openEntry("CsvUtil");
     expect(lineRows("CsvUtil")).toEqual([["Dec 10 23:45:00.000", "ERROR", "error building from 'funko.csv'"]]);
   });
 
@@ -214,11 +285,12 @@ describe("Logs tab", () => {
     fireEvent.change(screen.getByRole("searchbox", { name: "Search this log" }), { target: { value: "H-CAPTCHA" } });
     await waitFor(() => expect(entryRows().map((r) => r[0])).toEqual(["TASK-0001"]));
     expect(screen.getByRole("status").textContent).toBe("1 matching line in 1 task");
-    fireEvent.click(btn("TASK-0001"));
+    await openEntry("TASK-0001");
     // Only the matching lines by default; the match is marked.
     expect(lineRows("TASK-0001")).toEqual([["Dec 11 00:00:02.000", "INFO", "solving checkout h-captcha [1]"]]);
     expect(screen.getByRole("table", { name: "Lines of TASK-0001" }).querySelector("mark")!.textContent).toBe("h-captcha");
     fireEvent.click(screen.getByRole("checkbox", { name: "Only matching lines" }));
+    await waitFor(() => expect(lineRows("TASK-0001")).toHaveLength(3));
     expect(lineRows("TASK-0001")).toHaveLength(3);
   });
 
@@ -243,9 +315,46 @@ describe("Logs tab", () => {
     expect(screen.getByRole("status").textContent).toBe("1 matching line in 1 entry");
   });
 
+  it("searches once typing pauses, not on every key, showing Searching… meanwhile", async () => {
+    await openLog("2026-12-10 23:44:52");
+    const box = screen.getByRole("searchbox", { name: "Search this log" });
+    for (const v of ["c", "ca", "cap", "capt"]) fireEvent.change(box, { target: { value: v } });
+    expect(screen.getByText("Searching…")).toBeTruthy();
+    await waitFor(() => expect(entryRows().map((r) => r[0])).toEqual(["TASK-0001"]));
+    expect(screen.queryByText("Searching…")).toBeNull();
+    expect(callArgs.filter((c) => c.cmd === "search_log").map((c) => c.args.query)).toEqual(["capt"]);
+    expect(callArgs.find((c) => c.cmd === "search_log")!.args.path).toBe(NEW.path);
+  });
+
+  it("asks Rust for only the matching lines while searching, and for all of them otherwise", async () => {
+    await openLog("2026-12-10 23:44:52");
+    await openEntry("TASK-0001");
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search this log" }), { target: { value: "stock" } });
+    await waitFor(() => expect(lineRows("TASK-0001")).toHaveLength(1));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Only matching lines" }));
+    await waitFor(() => expect(lineRows("TASK-0001")).toHaveLength(3));
+    const asked = callArgs.filter((c) => c.cmd === "log_timeline").map((c) => [c.args.kind, c.args.id, c.args.query]);
+    expect(asked).toEqual([
+      ["task", "TASK-0001", null],
+      ["task", "TASK-0001", "stock"],
+      ["task", "TASK-0001", null],
+    ]);
+  });
+
+  it("shows a search that failed", async () => {
+    await openLog("2026-12-10 23:44:52");
+    mockIPC((cmd) => {
+      if (cmd === "search_log") throw "disk error";
+      throw `unexpected command ${cmd}`;
+    });
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search this log" }), { target: { value: "x" } });
+    expect(await screen.findByText("Search failed: disk error")).toBeTruthy();
+    expect(screen.queryByText("Searching…")).toBeNull();
+  });
+
   it("keeps tasks of different logs apart, even with the same ID", async () => {
     await openLog("2026-12-09 11:16:29");
-    fireEvent.click(btn("TASK-0001"));
+    await openEntry("TASK-0001");
     // A log within one day shows times only.
     expect(lineRows("TASK-0001")).toEqual([["11:16:31.000", "INFO", "old task line"]]);
     fireEvent.click(within(logsList()).getByRole("button", { name: /2026-12-10 23:44:52/ }));
@@ -255,8 +364,15 @@ describe("Logs tab", () => {
 
   it("never writes anything", async () => {
     await openLog("2026-12-10 23:44:52");
-    fireEvent.click(btn("TASK-0001"));
-    expect(calls.filter((c) => !["list_files", "list_logs", "read_text"].includes(c))).toEqual([]);
+    await openEntry("TASK-0001");
+    fireEvent.click(btn("Show 3 repeated lines"));
+    await waitFor(() => expect(lineRows("TASK-0001")).toHaveLength(6));
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search this log" }), { target: { value: "cart" } });
+    await screen.findByText("Nothing matches.");
+    // Only the read-only commands: nothing is read whole, and nothing is written.
+    const readOnly = ["list_files", "list_logs", "open_log", "log_timeline", "log_lines", "search_log"];
+    expect(calls.filter((c) => !readOnly.includes(c))).toEqual([]);
+    expect(calls).not.toContain("read_text");
   });
 
   it("shows the logs folder in Settings and changes it there", async () => {
@@ -286,8 +402,8 @@ describe("Logs tab", () => {
 
   it("reads a log again after Refresh when it grew", async () => {
     await openLog("2026-12-10 23:44:52");
-    const grown = NEW_LOG + t("00:01:00.000", "TASK-0003", "new task");
-    disk.set(NEW.path, { file: { ...NEW, size: grown.length, modifiedMs: 2 }, text: grown });
+    const grown = [...NEW_LOG, t(ms(11, 0, 1, 0), "TASK-0003", "new task")];
+    disk.set(NEW.path, { file: { ...NEW, size: NEW.size + 100, modifiedMs: 2 }, recs: grown });
     fireEvent.click(within(logsList()).getByRole("button", { name: "Refresh" }));
     await waitFor(() => expect(entryRows().map((r) => r[0])).toContain("TASK-0003"));
   });
@@ -298,16 +414,22 @@ describe("LogStore", () => {
     const store = new LogStore();
     await store.load(NEW);
     await store.load(NEW);
-    expect(calls.filter((c) => c === "read_text")).toHaveLength(1);
+    expect(calls.filter((c) => c === "open_log")).toHaveLength(1);
     expect(store.get(NEW.path)!.log.entries).toHaveLength(5);
     await store.load({ ...NEW, modifiedMs: 5 });
-    expect(calls.filter((c) => c === "read_text")).toHaveLength(2);
+    expect(calls.filter((c) => c === "open_log")).toHaveLength(2);
   });
 
   it("shares one read between overlapping loads", async () => {
     const store = new LogStore();
     await Promise.all([store.load(NEW), store.load(NEW)]);
-    expect(calls.filter((c) => c === "read_text")).toHaveLength(1);
+    expect(calls.filter((c) => c === "open_log")).toHaveLength(1);
+  });
+
+  it("sorts the entries for showing: program sources, then tasks in number order", async () => {
+    const store = new LogStore();
+    await store.load(NEW);
+    expect(store.get(NEW.path)!.log.entries.map((e) => e.id)).toEqual(["Webhook", "CsvUtil", "TASK-0001", "TASK-0002", "TASK-0010"]);
   });
 
   it("keeps read errors", async () => {
@@ -321,9 +443,9 @@ describe("LogStore", () => {
   });
 
   it("sorts logs newest first, falling back to the modified time", () => {
-    const a = logFile("r", "app-2026-12-09_11-16-29.log", "");
-    const b = logFile("r", "app-2026-12-10_10-54-31.log", "");
-    const c = { ...logFile("r", "weird.log", ""), modifiedMs: Date.UTC(2026, 11, 11) };
+    const a = logFile("r", "app-2026-12-09_11-16-29.log", []);
+    const b = logFile("r", "app-2026-12-10_10-54-31.log", []);
+    const c = { ...logFile("r", "weird.log", []), modifiedMs: Date.UTC(2026, 11, 11) };
     expect(sortLogs([a, c, b]).map((f) => f.name)).toEqual(["weird.log", "app-2026-12-10_10-54-31.log", "app-2026-12-09_11-16-29.log"]);
   });
 });

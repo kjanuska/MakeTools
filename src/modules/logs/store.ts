@@ -1,15 +1,16 @@
-// Keeps opened logs parsed in memory, so going back to a log is instant. A
-// log that grew or changed on disk since it was read (seen by its size and
-// modified time in the latest listing) is read again when it's opened.
-// Read-only: nothing here writes.
+// Keeps the entries of opened logs, so going back to a log is instant. The
+// log itself is read and indexed in Rust (it can be gigabytes); a log that
+// grew or changed on disk (seen by its size and modified time in the latest
+// listing) is indexed again when it's opened. Read-only: nothing here writes.
 import { useEffect, useState } from "react";
-import { parseLog, startFromName, type ParsedLog } from "../../lib/formats/logs";
-import { listLogs, readText, type FileEntry, type LogFileEntry } from "../../lib/fs";
+import { sortEntries, startFromName, type LogSummary } from "../../lib/formats/logs";
+import { listLogs, openLog, type FileEntry, type LogFileEntry } from "../../lib/fs";
 import type { FileSource } from "../../components/LoadingPanel";
 
 export interface LoadedLog {
   file: FileEntry;
-  log: ParsedLog;
+  /** Entries sorted for showing: program sources (newest first), then tasks in number order. */
+  log: LogSummary;
 }
 
 export class LogStore implements FileSource<LoadedLog> {
@@ -31,7 +32,7 @@ export class LogStore implements FileSource<LoadedLog> {
     for (const fn of this.listeners) fn();
   }
 
-  /** The parsed log, if it's read and still matches `file` (when given). */
+  /** The log's entries, once it's read. */
   get(path: string): LoadedLog | undefined {
     return this.entries.get(path);
   }
@@ -40,7 +41,7 @@ export class LogStore implements FileSource<LoadedLog> {
     return this.loadErrors.get(path);
   }
 
-  /** Reads and parses a log, unless the same version of it is already in. */
+  /** Indexes a log (in Rust) and keeps its entries, unless the same version of it is already in. */
   load(file: FileEntry): Promise<void> {
     const have = this.entries.get(file.path);
     if (have && have.file.size === file.size && have.file.modifiedMs === file.modifiedMs) return Promise.resolve();
@@ -53,8 +54,8 @@ export class LogStore implements FileSource<LoadedLog> {
     }
     const p = (async () => {
       try {
-        const { text } = await readText(file.path);
-        this.entries.set(file.path, { file, log: parseLog(text, file.name) });
+        const log = await openLog(file.path);
+        this.entries.set(file.path, { file, log: { ...log, entries: sortEntries(log.entries) } });
         this.loadErrors.delete(file.path);
       } catch (e) {
         this.loadErrors.set(file.path, String(e));

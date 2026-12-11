@@ -1,6 +1,7 @@
 // Typed wrappers around the Rust file I/O commands (src-tauri/src/lib.rs).
 // Shapes must match the serde output tested in src-tauri/src/fsops.rs.
 import { invoke } from "@tauri-apps/api/core";
+import type { LineGroup, LogEntry, LogLine, LogSearchResult, LogSummary } from "./formats/logs";
 
 export type LineEnding = "none" | "lf" | "crlf" | "mixed";
 
@@ -80,4 +81,33 @@ export interface LogFileEntry extends FileEntry {
 /** make-engine's run logs: `<dir>/<run>/logs/*.log` for every run folder but `jre`. Read-only. */
 export function listLogs(dir: string): Promise<LogFileEntry[]> {
   return invoke("list_logs", { dir });
+}
+
+// ---- Logs (read-only; parsed in Rust, see src-tauri/src/logs.rs) ----
+
+/** Reads a log into Rust's index (again if it changed on disk) and returns its entries. */
+export function openLog(path: string): Promise<LogSummary> {
+  return invoke("open_log", { path });
+}
+
+/** An entry's lines oldest first, back-to-back repeats as one group; only lines containing `query` if given. */
+export function logTimeline(path: string, kind: LogEntry["kind"], id: string, query: string | null): Promise<LineGroup[]> {
+  return invoke("log_timeline", { path, kind, id, query });
+}
+
+/** Lines `start..start + count` of an entry's (matching) lines, oldest first: an expanded group. */
+export function logLines(
+  path: string,
+  kind: LogEntry["kind"],
+  id: string,
+  query: string | null,
+  start: number,
+  count: number,
+): Promise<LogLine[]> {
+  return invoke("log_lines", { path, kind, id, query, start, count });
+}
+
+/** Which entries have lines containing `query`. A newer search makes this one fail with "search cancelled". */
+export function searchLog(path: string, query: string): Promise<LogSearchResult> {
+  return invoke("search_log", { path, query });
 }

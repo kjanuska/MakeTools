@@ -1,23 +1,22 @@
 // The Logs tab: make-engine's run logs, newest first; in a log, its tasks in
 // number order (program sources on request), each with its lines oldest first. Read-only.
-import { memo, useDeferredValue, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { LoadingNote, LoadingPanel, useFileLoad } from "../../components/LoadingPanel";
 import { VirtualBody } from "../../components/table/VirtualBody";
 import { formatSize } from "../../lib/format";
 import {
-  collapseRepeats,
   entryKey,
   formatLogStart,
   formatLogTime,
-  searchLog,
   searchMatcher,
   startFromName,
   type LineGroup,
   type LogEntry,
   type LogLine,
-  type ParsedLog,
+  type LogSearchResult,
+  type LogSummary,
 } from "../../lib/formats/logs";
-import type { LogFileEntry } from "../../lib/fs";
+import { logLines, logTimeline, searchLog, type LogFileEntry } from "../../lib/fs";
 import type { LogList as LogListData, LogStore } from "./store";
 import "./logs.css";
 
@@ -146,38 +145,86 @@ export function LogView({ file, store, findRequest }: ViewProps) {
           spellCheck={false}
         />
       </div>
-      {ready ? <LogBody log={entry.log} query={query} /> : <LoadingNote label={title} />}
+      {ready ? <LogBody path={file.path} log={entry.log} query={query} /> : <LoadingNote label={title} />}
     </div>
   );
 }
 
-function LogBody({ log, query }: { log: ParsedLog; query: string }) {
-  const deferred = useDeferredValue(query);
-  const re = useMemo(() => searchMatcher(deferred), [deferred]);
-  const result = useMemo(() => (re ? searchLog(log, re) : null), [log, re]);
+/** Typing pauses this long before a search starts (it reads the whole log). */
+export const SEARCH_DELAY_MS = 250;
+
+/** A finished search: its text and which entries match. */
+interface Applied {
+  query: string;
+  result: LogSearchResult;
+}
+
+/**
+ * Runs the search in Rust once typing pauses, and gives the last finished one.
+ * While a new one runs, the last result stays (`searching` is true).
+ */
+function useLogSearch(path: string, query: string) {
+  const [applied, setApplied] = useState<Applied | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const q = query.trim();
+  const settled = applied === null ? q === "" : applied.query === q;
+  useEffect(() => {
+    setError(null);
+    if (q === "") {
+      setApplied(null);
+      return;
+    }
+    let stale = false;
+    const timer = setTimeout(() => {
+      searchLog(path, q)
+        .then((result) => !stale && setApplied({ query: q, result }))
+        .catch((e) => {
+          // A newer search took over.
+          if (!stale && !String(e).includes("cancelled")) setError(String(e));
+        });
+    }, SEARCH_DELAY_MS);
+    return () => {
+      stale = true;
+      clearTimeout(timer);
+    };
+  }, [path, q]);
+  return { applied, searching: !settled && error === null, error };
+}
+
+function LogBody({ path, log, query }: { path: string; log: LogSummary; query: string }) {
+  const search = useLogSearch(path, query);
+  const applied = search.applied;
+  const re = useMemo(() => (applied ? searchMatcher(applied.query) : null), [applied]);
+  const counts = useMemo(
+    () => (applied ? new Map(applied.result.matches.map((m) => [entryKey(m), m.count])) : null),
+    [applied],
+  );
   // Program entries (CsvUtil, Webhook, …) are hidden until asked for.
   const [showProgram, setShowProgram] = useState(false);
   const listed = useMemo(() => (showProgram ? log.entries : log.entries.filter((e) => e.kind === "task")), [log, showProgram]);
-  const shown = useMemo(
-    () => (result ? listed.filter((e) => result.matches.has(entryKey(e))) : listed),
-    [listed, result],
-  );
+  const shown = useMemo(() => (counts ? listed.filter((e) => counts.has(entryKey(e))) : listed), [listed, counts]);
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const selected = selectedKey === null ? undefined : listed.find((e) => entryKey(e) === selectedKey);
   const [onlyMatching, setOnlyMatching] = useState(true);
   const tasks = log.entries.filter((e) => e.kind === "task").length;
   const programs = log.entries.length - tasks;
-  const matchingLines = result ? shown.reduce((n, e) => n + (result.matches.get(entryKey(e)) ?? 0), 0) : 0;
+  const matchingLines = counts ? shown.reduce((n, e) => n + (counts.get(entryKey(e)) ?? 0), 0) : 0;
   const what = showProgram ? (["entry", "entries"] as const) : (["task", "tasks"] as const);
 
   return (
     <>
       <div className="log-summary">
         <span className="muted" role="status">
-          {result
+          {counts
             ? `${plural(matchingLines, "matching line", "matching lines")} in ${plural(shown.length, what[0], what[1])}`
             : plural(tasks, "task", "tasks")}
         </span>
+        {search.searching && (
+          <span className="muted log-searching">
+            <span className="spinner" aria-hidden="true" /> Searching…
+          </span>
+        )}
+        {search.error && <span className="error">Search failed: {search.error}</span>}
         <label>
           <input type="checkbox" checked={showProgram} onChange={(e) => setShowProgram(e.target.checked)} /> Show program
           entries{programs > 0 && ` (${programs.toLocaleString("en-US")})`}
@@ -191,8 +238,10 @@ function LogBody({ log, query }: { log: ParsedLog; query: string }) {
           {selected ? (
             <Timeline
               key={selectedKey}
+              path={path}
               entry={selected}
               withDate={log.multiDay}
+              query={applied?.query ?? null}
               re={re}
               onlyMatching={onlyMatching}
               onOnlyMatching={setOnlyMatching}
@@ -253,40 +302,77 @@ const EntryTable = memo(function EntryTable({ entries, selectedKey, onSelect }: 
   );
 });
 
-type Row = { kind: "group"; group: LineGroup; index: number } | { kind: "line"; line: LogLine; group: number };
+type Row =
+  | { kind: "group"; group: LineGroup; index: number }
+  | { kind: "line"; line: LogLine; group: number }
+  | { kind: "loading"; group: number; error?: string };
 
 interface TimelineProps {
+  path: string;
   entry: LogEntry;
   withDate: boolean;
+  /** The finished search's text, or null. */
+  query: string | null;
   re: RegExp | null;
   onlyMatching: boolean;
   onOnlyMatching: (v: boolean) => void;
 }
 
-function Timeline({ entry, withDate, re, onlyMatching, onOnlyMatching }: TimelineProps) {
-  const filtering = re !== null && onlyMatching;
-  const groups = useMemo(
-    () => collapseRepeats(filtering ? entry.lines.filter((l) => re.test(l.raw)) : entry.lines),
-    [entry, re, filtering],
-  );
-  const [expanded, setExpanded] = useState<ReadonlySet<number>>(new Set());
-  // Collapsed rows change with the search, so what was open no longer lines up.
-  useEffect(() => setExpanded(new Set()), [groups]);
+function Timeline({ path, entry, withDate, query, re, onlyMatching, onOnlyMatching }: TimelineProps) {
+  const filter = query !== null && onlyMatching ? query : null;
+  // The groups for the current filter; null while they're read.
+  const [loaded, setLoaded] = useState<{ filter: string | null; groups: LineGroup[] } | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    let stale = false;
+    setError(null);
+    logTimeline(path, entry.kind, entry.id, filter)
+      .then((groups) => !stale && setLoaded({ filter, groups }))
+      .catch((e) => !stale && setError(String(e)));
+    return () => {
+      stale = true;
+    };
+  }, [path, entry.kind, entry.id, filter]);
+  const groups = loaded && loaded.filter === filter ? loaded.groups : null;
+  const groupsNow = useRef(groups);
+  groupsNow.current = groups;
+
+  // Lines of expanded groups, by group index: undefined while they're read.
+  const [expanded, setExpanded] = useState<ReadonlyMap<number, LogLine[] | undefined | string>>(new Map());
+  // Groups change with the search, so what was open no longer lines up.
+  useEffect(() => setExpanded(new Map()), [groups]);
+
+  const toggle = (i: number) => {
+    if (!groups) return;
+    if (expanded.has(i)) {
+      setExpanded((m) => {
+        const next = new Map(m);
+        next.delete(i);
+        return next;
+      });
+      return;
+    }
+    setExpanded((m) => new Map(m).set(i, undefined));
+    const g = groups[i];
+    const asked = groups;
+    // Lines that come in after the groups changed (a new search) belong to old groups: dropped.
+    const put = (v: LogLine[] | string) =>
+      setExpanded((m) => (m.has(i) && groupsNow.current === asked ? new Map(m).set(i, v) : m));
+    logLines(path, entry.kind, entry.id, filter, g.start, g.count).then(put, (e) => put(String(e)));
+  };
+
   const rows = useMemo(() => {
     const out: Row[] = [];
-    groups.forEach((group, index) => {
+    groups?.forEach((group, index) => {
       out.push({ kind: "group", group, index });
-      if (group.lines.length > 1 && expanded.has(index)) for (const line of group.lines) out.push({ kind: "line", line, group: index });
+      if (group.count > 1 && expanded.has(index)) {
+        const lines = expanded.get(index);
+        if (Array.isArray(lines)) for (const line of lines) out.push({ kind: "line", line, group: index });
+        else out.push({ kind: "loading", group: index, error: lines });
+      }
     });
     return out;
   }, [groups, expanded]);
-
-  const toggle = (i: number) =>
-    setExpanded((s) => {
-      const next = new Set(s);
-      if (!next.delete(i)) next.add(i);
-      return next;
-    });
 
   return (
     <div className="timeline">
@@ -295,14 +381,18 @@ function Timeline({ entry, withDate, re, onlyMatching, onOnlyMatching }: Timelin
           {entry.id}
           {entry.kind === "task" && entry.sites.length > 0 && <span className="muted"> · {entry.sites.join(", ")}</span>}
         </h3>
-        {re && (
+        {query !== null && (
           <label>
             <input type="checkbox" checked={onlyMatching} onChange={(e) => onOnlyMatching(e.target.checked)} /> Only
             matching lines
           </label>
         )}
       </div>
-      {rows.length === 0 ? (
+      {error ? (
+        <p className="error">Couldn't read the lines: {error}</p>
+      ) : !groups ? (
+        <LoadingNote label={`${entry.id} lines`} />
+      ) : rows.length === 0 ? (
         <p className="muted">No matching lines.</p>
       ) : (
         <table className="overview-table log-table log-lines" aria-label={`Lines of ${entry.id}`}>
@@ -326,8 +416,14 @@ function Timeline({ entry, withDate, re, onlyMatching, onOnlyMatching }: Timelin
                   open={expanded.has(r.index)}
                   onToggle={() => toggle(r.index)}
                 />
+              ) : r.kind === "line" ? (
+                <LineRow key={`l${r.group}-${r.line.index}`} line={r.line} withDate={withDate} re={re} nested />
               ) : (
-                <LineRow key={`l${r.group}-${r.line.lineNo}`} line={r.line} withDate={withDate} re={re} nested />
+                <tr key={`w${r.group}`} className="log-line repeat-line">
+                  <td colSpan={3} className={r.error ? "error" : "muted"}>
+                    {r.error ? `Couldn't read the lines: ${r.error}` : "Loading lines…"}
+                  </td>
+                </tr>
               )
             }
           />
@@ -341,8 +437,11 @@ const levelClass = (level: string) => (level ? ` level-${level.toLowerCase()}` :
 
 function GroupRow(props: { group: LineGroup; withDate: boolean; re: RegExp | null; open: boolean; onToggle: () => void }) {
   const { group, withDate, re, open, onToggle } = props;
-  const n = group.lines.length;
-  if (n === 1) return <LineRow line={group.lines[0]} withDate={withDate} re={re} />;
+  const n = group.count;
+  if (n === 1) {
+    const { firstMs: ms, level, message, continuation } = group;
+    return <LineRow line={{ index: group.start, ms, level, message, continuation }} withDate={withDate} re={re} />;
+  }
   return (
     <tr className={`log-line repeat${levelClass(group.level)}`}>
       <td className="log-time">{timeRange(group.firstMs, group.lastMs, withDate, true)}</td>
@@ -366,7 +465,7 @@ function LineRow(props: { line: LogLine; withDate: boolean; re: RegExp | null; n
   const { line, withDate, re, nested } = props;
   const cls = `log-line${line.continuation ? " continuation" : ""}${nested ? " repeat-line" : ""}${levelClass(line.level)}`;
   return (
-    <tr className={cls} title={`Line ${line.lineNo}`}>
+    <tr className={cls}>
       <td className="log-time">{line.continuation ? "" : formatLogTime(line.ms, withDate)}</td>
       <td className="log-level">{line.level}</td>
       <td className="log-message">

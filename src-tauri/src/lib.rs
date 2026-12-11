@@ -1,4 +1,5 @@
 mod fsops;
+mod logs;
 
 use fsops::{BackupEntry, Backups, FileEntry, LogFileEntry, TextFile};
 use std::path::Path;
@@ -20,6 +21,73 @@ async fn list_files(dir: String, extension: String) -> Result<Vec<FileEntry>, St
 #[tauri::command]
 async fn list_logs(dir: String) -> Result<Vec<LogFileEntry>, String> {
     fsops::list_logs(Path::new(&dir)).map_err(|e| e.to_string())
+}
+
+/// Runs slow, blocking log work off the main and async threads.
+async fn blocking<T: Send + 'static>(
+    app: AppHandle,
+    f: impl FnOnce(&logs::LogCache) -> std::io::Result<T> + Send + 'static,
+) -> Result<T, String> {
+    tauri::async_runtime::spawn_blocking(move || f(&app.state::<logs::LogCache>()))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())
+}
+
+/// Read-only: reads a log into an index (again if it changed) and returns its entries.
+#[tauri::command]
+async fn open_log(app: AppHandle, path: String) -> Result<logs::LogSummary, String> {
+    blocking(app, move |c| Ok(c.index(&path)?.summary())).await
+}
+
+/// Read-only: an entry's lines oldest first, back-to-back repeats as one group; only lines matching `query` if given.
+#[tauri::command]
+async fn log_timeline(
+    app: AppHandle,
+    path: String,
+    kind: logs::EntryKind,
+    id: String,
+    query: Option<String>,
+) -> Result<Vec<logs::LineGroup>, String> {
+    blocking(app, move |c| {
+        let idx = c.current(&path)?;
+        let re = query.as_deref().and_then(logs::matcher);
+        idx.timeline(&mut std::fs::File::open(&path)?, kind, &id, re.as_ref())
+    })
+    .await
+}
+
+/// Read-only: lines `start..start + count` of an entry's (matching) lines: an expanded group.
+#[tauri::command]
+async fn log_lines(
+    app: AppHandle,
+    path: String,
+    kind: logs::EntryKind,
+    id: String,
+    query: Option<String>,
+    start: u32,
+    count: u32,
+) -> Result<Vec<logs::LogLine>, String> {
+    blocking(app, move |c| {
+        let idx = c.current(&path)?;
+        let re = query.as_deref().and_then(logs::matcher);
+        idx.lines(&mut std::fs::File::open(&path)?, kind, &id, re.as_ref(), start, count)
+    })
+    .await
+}
+
+/// Read-only: which entries have lines containing `query`. A newer search cancels this one.
+#[tauri::command]
+async fn search_log(app: AppHandle, path: String, query: String) -> Result<logs::SearchResult, String> {
+    blocking(app, move |c| {
+        let generation = c.new_search();
+        let idx = c.current(&path)?;
+        let Some(re) = logs::matcher(&query) else {
+            return Ok(logs::SearchResult { matches: vec![], line_count: 0 });
+        };
+        idx.search(&mut std::fs::File::open(&path)?, &re, &|| !c.is_current_search(generation))
+    })
+    .await
 }
 
 #[tauri::command]
@@ -68,6 +136,7 @@ async fn delete_file(app: AppHandle, path: String) -> Result<(), String> {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .manage(logs::LogCache::default())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_store::Builder::new().build())
         .plugin(tauri_plugin_updater::Builder::new().build())
@@ -92,6 +161,10 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             list_files,
             list_logs,
+            open_log,
+            log_timeline,
+            log_lines,
+            search_log,
             read_text,
             save_text,
             list_backups,
