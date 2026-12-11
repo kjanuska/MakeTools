@@ -49,6 +49,8 @@ export interface LogEntry {
 export interface ParsedLog {
   /** Start of the log from its file name (wall-clock ms), or null if the name has no date. */
   startMs: number | null;
+  /** Its lines fall on more than one day (passed midnight), so every time shows its date. Never without a date in the name. */
+  multiDay: boolean;
   /** Program entries (newest by last line first), then tasks in number order (TASK-0001, TASK-0002 … TASK-0254). */
   entries: LogEntry[];
   lineCount: number;
@@ -143,6 +145,7 @@ export function parseLog(text: string, fileName: string): ParsedLog {
   const all = [...entries.values()].map(({ siteSet: _, ...e }) => e as LogEntry);
   return {
     startMs,
+    multiDay: startMs !== null && day > 0,
     entries: [...all.filter((e) => e.kind === "program").sort(newestFirst), ...all.filter((e) => e.kind === "task").sort(byTaskNumber)],
     lineCount: all.reduce((n, e) => n + e.lines.length, 0),
   };
@@ -155,7 +158,7 @@ export function compareTaskIds(a: string, b: string): number {
 
 /** Back-to-back lines with the same level and message, shown as one row. */
 export interface LineGroup {
-  /** Newest first, as shown. */
+  /** Oldest first, as shown. */
   lines: LogLine[];
   level: string;
   message: string;
@@ -163,15 +166,14 @@ export interface LineGroup {
   lastMs: number;
 }
 
-/** An entry's lines newest first, with back-to-back repeats (same level and message) collapsed. */
+/** An entry's lines oldest first, with back-to-back repeats (same level and message) collapsed. */
 export function collapseRepeats(oldestFirst: readonly LogLine[]): LineGroup[] {
   const groups: LineGroup[] = [];
-  for (let i = oldestFirst.length - 1; i >= 0; i--) {
-    const l = oldestFirst[i];
+  for (const l of oldestFirst) {
     const g = groups[groups.length - 1];
     if (g && g.level === l.level && g.message === l.message) {
       g.lines.push(l);
-      g.firstMs = l.ms;
+      g.lastMs = l.ms;
     } else {
       groups.push({ lines: [l], level: l.level, message: l.message, firstMs: l.ms, lastMs: l.ms });
     }
@@ -211,14 +213,14 @@ const pad = (n: number, w = 2) => String(n).padStart(w, "0");
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
 /**
- * A wall-clock time as `HH:MM:SS.mmm` (or without ms). The date (`Dec 11 `) is
- * added when it's not the log's start day (`startMs`, null: never).
+ * A wall-clock time as `HH:MM:SS.mmm` (or without ms), with the date in front
+ * (`Dec 10 `) when `withDate` is set: every time of a log that spans days.
  */
-export function formatLogTime(ms: number, startMs: number | null, withMs = true): string {
+export function formatLogTime(ms: number, withDate: boolean, withMs = true): string {
   const d = new Date(ms);
   const time = `${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}:${pad(d.getUTCSeconds())}`;
   const full = withMs ? `${time}.${pad(d.getUTCMilliseconds(), 3)}` : time;
-  if (startMs === null || dayOf(ms) === dayOf(startMs)) return full;
+  if (!withDate) return full;
   return `${MONTHS[d.getUTCMonth()]} ${d.getUTCDate()} ${full}`;
 }
 

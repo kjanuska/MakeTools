@@ -28,6 +28,8 @@ describe.skipIf(logs.length === 0)("real logs", () => {
     const log = parseLog(text, name);
     const ms = performance.now() - t0;
     expect(log.startMs).not.toBeNull();
+    // Only the log that ran past midnight spans days.
+    expect(log.multiDay).toBe(name === "app-2026-12-10_23-44-52.log");
     expect(log.lineCount).toBe(nonEmpty);
     expect(log.entries.reduce((n, e) => n + e.lines.length, 0)).toBe(nonEmpty);
     // Every line number appears once.
@@ -61,5 +63,6 @@ describe.skipIf(logs.length === 0)("real logs", () => {
     const log = parseLog(fs.readFileSync(l.file, "utf8"), l.name);
     const last = Math.max(...log.entries.map((e) => e.lastMs));
     expect(new Date(last).getUTCDate()).toBe(11);
+    expect(log.multiDay).toBe(true);
   }, 60000);
 });

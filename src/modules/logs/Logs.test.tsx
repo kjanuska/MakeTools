@@ -182,20 +182,21 @@ describe("Logs tab", () => {
     expect(screen.getByText("Select a task to see its lines.")).toBeTruthy();
   });
 
-  it("shows a task's lines newest first, with back-to-back repeats collapsed and expandable", async () => {
+  it("shows a task's lines oldest first, with back-to-back repeats collapsed and expandable", async () => {
     await openLog("2026-12-10 23:44:52");
     fireEvent.click(btn("TASK-0001"));
+    // The log runs past midnight, so every time has its date.
     expect(lineRows("TASK-0001")).toEqual([
+      ["Dec 10 23:45:28.939", "INFO", "init calculation"],
+      ["Dec 10 23:59:59.985 – Dec 11 00:00:01.000", "WARN", "×3 Failed 'x' -> out of stock"],
       ["Dec 11 00:00:02.000", "INFO", "solving checkout h-captcha [1]"],
-      ["23:59:59.985 – Dec 11 00:00:01.000", "WARN", "×3 Failed 'x' -> out of stock"],
-      ["23:45:28.939", "INFO", "init calculation"],
     ]);
     fireEvent.click(btn("Show 3 repeated lines"));
     expect(lineRows("TASK-0001").slice(1, 5)).toEqual([
-      ["23:59:59.985 – Dec 11 00:00:01.000", "WARN", "×3 Failed 'x' -> out of stock"],
-      ["Dec 11 00:00:01.000", "WARN", "Failed 'x' -> out of stock"],
+      ["Dec 10 23:59:59.985 – Dec 11 00:00:01.000", "WARN", "×3 Failed 'x' -> out of stock"],
+      ["Dec 10 23:59:59.985", "WARN", "Failed 'x' -> out of stock"],
       ["Dec 11 00:00:00.016", "WARN", "Failed 'x' -> out of stock"],
-      ["23:59:59.985", "WARN", "Failed 'x' -> out of stock"],
+      ["Dec 11 00:00:01.000", "WARN", "Failed 'x' -> out of stock"],
     ]);
     fireEvent.click(btn("Hide 3 repeated lines"));
     expect(lineRows("TASK-0001")).toHaveLength(3);
@@ -205,7 +206,7 @@ describe("Logs tab", () => {
     await openLog("2026-12-10 23:44:52");
     fireEvent.click(screen.getByRole("checkbox", { name: /Show program entries/ }));
     fireEvent.click(btn("CsvUtil"));
-    expect(lineRows("CsvUtil")).toEqual([["23:45:00.000", "ERROR", "error building from 'funko.csv'"]]);
+    expect(lineRows("CsvUtil")).toEqual([["Dec 10 23:45:00.000", "ERROR", "error building from 'funko.csv'"]]);
   });
 
   it("searches the log: only entries with matching lines, matches marked", async () => {
@@ -245,6 +246,7 @@ describe("Logs tab", () => {
   it("keeps tasks of different logs apart, even with the same ID", async () => {
     await openLog("2026-12-09 11:16:29");
     fireEvent.click(btn("TASK-0001"));
+    // A log within one day shows times only.
     expect(lineRows("TASK-0001")).toEqual([["11:16:31.000", "INFO", "old task line"]]);
     fireEvent.click(within(logsList()).getByRole("button", { name: /2026-12-10 23:44:52/ }));
     await screen.findByRole("table", { name: "Tasks" });

@@ -110,7 +110,7 @@ describe("parseLog", () => {
     expect(msgs(lines.join("\r\n"))).toEqual(want);
     expect(msgs("﻿" + crlf(...lines))).toEqual(want);
     expect(msgs(crlf(lines[0], "", lines[1], ""))).toEqual(want);
-    expect(parseLog("", NAME)).toEqual({ startMs: START, entries: [], lineCount: 0 });
+    expect(parseLog("", NAME)).toEqual({ startMs: START, multiDay: false, entries: [], lineCount: 0 });
   });
 
   it("keeps the raw line without its line ending, and non-ASCII text", () => {
@@ -164,6 +164,15 @@ describe("parseLog", () => {
       at(0, 0, 1, 0, 12),
     ]);
     expect(t.lastMs - t.firstMs).toBeGreaterThan(DAY_MS);
+  });
+
+  it("marks a log whose lines pass midnight as spanning days", () => {
+    const sameDay = crlf(task("10:00:00.000", "TASK-0001", "a"), task("23:59:59.999", "TASK-0001", "b"));
+    expect(parseLog(sameDay, NAME).multiDay).toBe(false);
+    const pastMidnight = crlf(task("23:59:59.985", "TASK-0001", "a"), prog("00:00:00.016", "Webhook", "b"));
+    expect(parseLog(pastMidnight, "app-2026-12-10_23-44-52.log").multiDay).toBe(true);
+    // Without a date in the name there's no date to show.
+    expect(parseLog(pastMidnight, "app.log").multiDay).toBe(false);
   });
 
   it("doesn't take a slightly earlier line for midnight, and sorts it into place", () => {
@@ -240,15 +249,15 @@ const line = (ms: number, message: string, level = "WARN"): LogLine => ({
 });
 
 describe("collapseRepeats", () => {
-  it("returns lines newest first, one group per back-to-back run of the same level and message", () => {
+  it("returns lines oldest first, one group per back-to-back run of the same level and message", () => {
     const lines = [line(1, "a"), line(2, "b"), line(3, "b"), line(4, "b"), line(5, "a"), line(6, "b", "INFO"), line(7, "b")];
     const groups = collapseRepeats(lines);
     expect(groups.map((g) => [g.message, g.level, g.lines.map((l) => l.ms), g.firstMs, g.lastMs])).toEqual([
-      ["b", "WARN", [7], 7, 7],
-      ["b", "INFO", [6], 6, 6],
-      ["a", "WARN", [5], 5, 5],
-      ["b", "WARN", [4, 3, 2], 2, 4],
       ["a", "WARN", [1], 1, 1],
+      ["b", "WARN", [2, 3, 4], 2, 4],
+      ["a", "WARN", [5], 5, 5],
+      ["b", "INFO", [6], 6, 6],
+      ["b", "WARN", [7], 7, 7],
     ]);
   });
   it("handles no lines", () => {
@@ -256,7 +265,7 @@ describe("collapseRepeats", () => {
   });
   it("keeps every line once", () => {
     const lines = Array.from({ length: 50 }, (_, i) => line(i, i % 7 < 4 ? "x" : "y"));
-    expect(collapseRepeats(lines).flatMap((g) => g.lines).reverse()).toEqual(lines);
+    expect(collapseRepeats(lines).flatMap((g) => g.lines)).toEqual(lines);
   });
 });
 
@@ -290,11 +299,12 @@ describe("search", () => {
 });
 
 describe("formatting", () => {
-  it("shows times with ms, and the date only on a later day", () => {
-    expect(formatLogTime(at(10, 5, 9, 7), START)).toBe("10:05:09.007");
-    expect(formatLogTime(at(8, 32, 12, 726, 11), START)).toBe("Dec 11 08:32:12.726");
-    expect(formatLogTime(at(8, 32, 12, 726, 11), START, false)).toBe("Dec 11 08:32:12");
-    expect(formatLogTime(at(8, 32, 12, 726, 11), null)).toBe("08:32:12.726");
+  it("shows times with ms, and the date when asked (every time of a log that spans days)", () => {
+    expect(formatLogTime(at(10, 5, 9, 7), false)).toBe("10:05:09.007");
+    expect(formatLogTime(at(23, 44, 52, 0), true)).toBe("Dec 10 23:44:52.000");
+    expect(formatLogTime(at(8, 32, 12, 726, 11), true)).toBe("Dec 11 08:32:12.726");
+    expect(formatLogTime(at(8, 32, 12, 726, 11), true, false)).toBe("Dec 11 08:32:12");
+    expect(formatLogTime(at(8, 32, 12, 726, 11), false)).toBe("08:32:12.726");
   });
   it("shows a log's start", () => {
     expect(formatLogStart(START)).toBe("2026-12-10 10:54:31");

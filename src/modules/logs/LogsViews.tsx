@@ -1,5 +1,5 @@
-// The Logs tab: make-engine's run logs, newest first; in a log, its program
-// sources and tasks, each with its lines newest first. Read-only.
+// The Logs tab: make-engine's run logs, newest first; in a log, its tasks in
+// number order (program sources on request), each with its lines oldest first. Read-only.
 import { memo, useDeferredValue, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { LoadingNote, LoadingPanel, useFileLoad } from "../../components/LoadingPanel";
 import { VirtualBody } from "../../components/table/VirtualBody";
@@ -192,7 +192,7 @@ function LogBody({ log, query }: { log: ParsedLog; query: string }) {
             <Timeline
               key={selectedKey}
               entry={selected}
-              startMs={log.startMs}
+              withDate={log.multiDay}
               re={re}
               onlyMatching={onlyMatching}
               onOnlyMatching={setOnlyMatching}
@@ -206,10 +206,10 @@ function LogBody({ log, query }: { log: ParsedLog; query: string }) {
   );
 }
 
-const timeRange = (first: number, last: number, startMs: number | null, withMs: boolean) =>
+const timeRange = (first: number, last: number, withDate: boolean, withMs: boolean) =>
   first === last
-    ? formatLogTime(first, startMs, withMs)
-    : `${formatLogTime(first, startMs, withMs)} – ${formatLogTime(last, startMs, withMs)}`;
+    ? formatLogTime(first, withDate, withMs)
+    : `${formatLogTime(first, withDate, withMs)} – ${formatLogTime(last, withDate, withMs)}`;
 
 interface EntryTableProps {
   entries: readonly LogEntry[];
@@ -257,13 +257,13 @@ type Row = { kind: "group"; group: LineGroup; index: number } | { kind: "line"; 
 
 interface TimelineProps {
   entry: LogEntry;
-  startMs: number | null;
+  withDate: boolean;
   re: RegExp | null;
   onlyMatching: boolean;
   onOnlyMatching: (v: boolean) => void;
 }
 
-function Timeline({ entry, startMs, re, onlyMatching, onOnlyMatching }: TimelineProps) {
+function Timeline({ entry, withDate, re, onlyMatching, onOnlyMatching }: TimelineProps) {
   const filtering = re !== null && onlyMatching;
   const groups = useMemo(
     () => collapseRepeats(filtering ? entry.lines.filter((l) => re.test(l.raw)) : entry.lines),
@@ -321,13 +321,13 @@ function Timeline({ entry, startMs, re, onlyMatching, onOnlyMatching }: Timeline
                 <GroupRow
                   key={`g${r.index}`}
                   group={r.group}
-                  startMs={startMs}
+                  withDate={withDate}
                   re={re}
                   open={expanded.has(r.index)}
                   onToggle={() => toggle(r.index)}
                 />
               ) : (
-                <LineRow key={`l${r.group}-${r.line.lineNo}`} line={r.line} startMs={startMs} re={re} nested />
+                <LineRow key={`l${r.group}-${r.line.lineNo}`} line={r.line} withDate={withDate} re={re} nested />
               )
             }
           />
@@ -339,13 +339,13 @@ function Timeline({ entry, startMs, re, onlyMatching, onOnlyMatching }: Timeline
 
 const levelClass = (level: string) => (level ? ` level-${level.toLowerCase()}` : "");
 
-function GroupRow(props: { group: LineGroup; startMs: number | null; re: RegExp | null; open: boolean; onToggle: () => void }) {
-  const { group, startMs, re, open, onToggle } = props;
+function GroupRow(props: { group: LineGroup; withDate: boolean; re: RegExp | null; open: boolean; onToggle: () => void }) {
+  const { group, withDate, re, open, onToggle } = props;
   const n = group.lines.length;
-  if (n === 1) return <LineRow line={group.lines[0]} startMs={startMs} re={re} />;
+  if (n === 1) return <LineRow line={group.lines[0]} withDate={withDate} re={re} />;
   return (
     <tr className={`log-line repeat${levelClass(group.level)}`}>
-      <td className="log-time">{timeRange(group.firstMs, group.lastMs, startMs, true)}</td>
+      <td className="log-time">{timeRange(group.firstMs, group.lastMs, withDate, true)}</td>
       <td className="log-level">{group.level}</td>
       <td className="log-message">
         <button
@@ -362,12 +362,12 @@ function GroupRow(props: { group: LineGroup; startMs: number | null; re: RegExp 
   );
 }
 
-function LineRow(props: { line: LogLine; startMs: number | null; re: RegExp | null; nested?: boolean }) {
-  const { line, startMs, re, nested } = props;
+function LineRow(props: { line: LogLine; withDate: boolean; re: RegExp | null; nested?: boolean }) {
+  const { line, withDate, re, nested } = props;
   const cls = `log-line${line.continuation ? " continuation" : ""}${nested ? " repeat-line" : ""}${levelClass(line.level)}`;
   return (
     <tr className={cls} title={`Line ${line.lineNo}`}>
-      <td className="log-time">{line.continuation ? "" : formatLogTime(line.ms, startMs)}</td>
+      <td className="log-time">{line.continuation ? "" : formatLogTime(line.ms, withDate)}</td>
       <td className="log-level">{line.level}</td>
       <td className="log-message">
         <Highlight text={line.message} re={re} />
