@@ -34,3 +34,15 @@ export async function setSites(sites: readonly string[]): Promise<void> {
   await store.set(SITES, [...sites]);
   await store.save();
 }
+
+const LOGS_PATH = "logsPath";
+
+/** The make-engine `.jp` folder whose run folders hold the logs, or null if never chosen. */
+export async function getLogsPath(): Promise<string | null> {
+  return (await store.get<string>(LOGS_PATH)) ?? null;
+}
+
+export async function setLogsPath(path: string): Promise<void> {
+  await store.set(LOGS_PATH, path);
+  await store.save();
+}

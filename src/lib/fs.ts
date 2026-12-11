@@ -71,3 +71,13 @@ export function renameFile(from: string, to: string): Promise<void> {
 export function deleteFile(path: string): Promise<void> {
   return invoke("delete_file", { path });
 }
+
+export interface LogFileEntry extends FileEntry {
+  /** The run folder (under `.jp`) whose `logs` folder holds the file. */
+  run: string;
+}
+
+/** make-engine's run logs: `<dir>/<run>/logs/*.log` for every run folder but `jre`. Read-only. */
+export function listLogs(dir: string): Promise<LogFileEntry[]> {
+  return invoke("list_logs", { dir });
+}

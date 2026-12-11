@@ -8,13 +8,15 @@ import { TaskFileView } from "./modules/tasks/TaskFileView";
 import { askSaveDiscardCancel, confirmAction, pickFolder, showMessage } from "./lib/dialogs";
 import { accountsOf, parseAccounts } from "./lib/formats/accounts";
 import { countProxies, parseProxies } from "./lib/formats/proxies";
-import type { FileEntry } from "./lib/fs";
+import type { FileEntry, LogFileEntry } from "./lib/fs";
 import { MODULES, type ModuleId } from "./lib/modules";
 import { joinPath } from "./lib/paths";
 import {
+  getLogsPath,
   getMakebotPath,
   getShortcutOverrides,
   getSites,
+  setLogsPath,
   setMakebotPath,
   setShortcutOverrides,
   setSites as saveSites,
@@ -39,6 +41,8 @@ import { confirmOverwrite } from "./modules/profiles/prompts";
 import { ProfileStore } from "./modules/profiles/store";
 import { ProxyFileView } from "./modules/proxies/ProxyFileView";
 import { ProxyStore } from "./modules/proxies/store";
+import { LogList, LogsHome, LogsSettings, LogView } from "./modules/logs/LogsViews";
+import { LogStore, useLogFiles } from "./modules/logs/store";
 import { buildTaskContext, contextKey } from "./modules/tasks/context";
 import { renameSiteEverywhere, siteUsage, usedSites } from "./modules/tasks/sites";
 import { TaskStore } from "./modules/tasks/store";
@@ -72,6 +76,17 @@ export default function App() {
   const [taskStore] = useState(() => new TaskStore());
   const [proxyStore] = useState(() => new ProxyStore());
   const [accountStore] = useState(() => new AccountStore());
+  const [logStore] = useState(() => new LogStore());
+  // The Logs tab (make-engine's .jp folder): undefined while the setting loads, null if never chosen.
+  const [logsRoot, setLogsRoot] = useState<string | null | undefined>(undefined);
+  const [logsOpen, setLogsOpen] = useState(false);
+  const [selectedLog, setSelectedLog] = useState<LogFileEntry | null>(null);
+  const [logsVersion, setLogsVersion] = useState(0);
+  const logList = useLogFiles(logsOpen ? logsRoot : null, logsVersion);
+  // After a refresh, the open log follows its new size and time, so a log that grew is read again.
+  useEffect(() => {
+    setSelectedLog((cur) => (cur && logList.files?.find((f) => f.path === cur.path)) || cur);
+  }, [logList.files]);
   const [savingAll, setSavingAll] = useState(false);
   const [changesMessage, setChangesMessage] = useState<string | null>(null);
   // Row to jump to when a file is opened from the overview search.
@@ -107,6 +122,9 @@ export default function App() {
     getSites()
       .then(setSites)
       .catch(() => setSites(null));
+    getLogsPath()
+      .then(setLogsRoot)
+      .catch(() => setLogsRoot(null));
   }, []);
 
   useEffect(() => {
@@ -202,9 +220,13 @@ export default function App() {
   useShortcuts({
     saveAll: () => void saveAll(),
     settings: () => setSettingsOpen((o) => !o),
-    refresh: () => setListVersion((v) => v + 1),
+    refresh: () => (logsOpen ? setLogsVersion((v) => v + 1) : setListVersion((v) => v + 1)),
     find: () => {
       setSettingsOpen(false);
+      if (logsOpen) {
+        setFindRequest((n) => n + 1);
+        return;
+      }
       if (moduleId !== "tasks") setModuleId("profiles");
       setSelected(null);
       setFindRequest((n) => n + 1);
@@ -289,6 +311,27 @@ export default function App() {
     }
   }
 
+  async function chooseLogsFolder() {
+    setError(null);
+    try {
+      const path = await pickFolder(logsRoot ?? undefined);
+      if (!path) return;
+      await setLogsPath(path);
+      setLogsRoot(path);
+      setSelectedLog(null);
+    } catch (e) {
+      setError(String(e));
+    }
+  }
+
+  /** Clicking Logs again goes back to the list; from Settings, the open log comes back. */
+  function selectLogs() {
+    fileMenu.cancelRename();
+    if (logsOpen && !settingsOpen) setSelectedLog(null);
+    setSettingsOpen(false);
+    setLogsOpen(true);
+  }
+
   /** Clicking the current module again goes back to its overview. */
   const [menuConfigs] = useState(() =>
     fileMenuConfigs({ accounts: accountStore, profiles: profileStore, proxies: proxyStore, tasks: taskStore }),
@@ -307,17 +350,19 @@ export default function App() {
   function selectModule(id: ModuleId) {
     fileMenu.cancelRename();
     // From Settings, the module that was open comes back as it was (its file stays open).
-    if (settingsOpen && id === moduleId) {
+    if (settingsOpen && !logsOpen && id === moduleId) {
       setSettingsOpen(false);
       return;
     }
     setSettingsOpen(false);
+    setLogsOpen(false);
     setModuleId(id);
     setSelected(null);
   }
 
   function openFile(file: FileEntry, highlightId?: number) {
     setSettingsOpen(false);
+    setLogsOpen(false);
     setHighlight(highlightId);
     setSelected(file);
   }
@@ -423,7 +468,14 @@ export default function App() {
           onRename={renameSite}
           onRemove={removeSite}
         />
+        <LogsSettings dir={logsRoot ?? null} onChange={chooseLogsFolder} />
       </SettingsPage>
+    );
+  } else if (logsOpen) {
+    main = selectedLog ? (
+      <LogView key={selectedLog.path} file={selectedLog} store={logStore} findRequest={findRequest} />
+    ) : (
+      <LogsHome dir={logsRoot ?? null} onChooseFolder={chooseLogsFolder} />
     );
   } else if (mod.id === "profiles") {
     main = selected ? (
@@ -527,13 +579,17 @@ export default function App() {
             <button
               key={m.id}
               className="nav-item"
-              aria-current={!settingsOpen && m.id === mod.id ? "page" : undefined}
+              aria-current={!settingsOpen && !logsOpen && m.id === mod.id ? "page" : undefined}
               onClick={() => selectModule(m.id)}
             >
               <ModuleIcon id={m.id} />
               <span>{m.label}</span>
             </button>
           ))}
+          <button className="nav-item" aria-current={!settingsOpen && logsOpen ? "page" : undefined} onClick={selectLogs}>
+            <ModuleIcon id="logs" />
+            <span>Logs</span>
+          </button>
           <button
             className="nav-item"
             aria-current={settingsOpen ? "page" : undefined}
@@ -554,7 +610,16 @@ export default function App() {
           message={changesMessage}
         />
       </aside>
-      {!settingsOpen && (
+      {!settingsOpen && logsOpen && (
+        <LogList
+          list={logList}
+          dir={logsRoot ?? null}
+          selectedPath={selectedLog?.path ?? null}
+          onSelect={setSelectedLog}
+          onRefresh={() => setLogsVersion((v) => v + 1)}
+        />
+      )}
+      {!settingsOpen && !logsOpen && (
       <FileList
         dir={dir}
         files={list.files}

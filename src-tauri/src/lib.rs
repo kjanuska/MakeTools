@@ -1,6 +1,6 @@
 mod fsops;
 
-use fsops::{BackupEntry, Backups, FileEntry, TextFile};
+use fsops::{BackupEntry, Backups, FileEntry, LogFileEntry, TextFile};
 use std::path::Path;
 use tauri::{AppHandle, Manager};
 
@@ -14,6 +14,12 @@ fn backups(app: &AppHandle) -> Result<Backups, String> {
 #[tauri::command]
 async fn list_files(dir: String, extension: String) -> Result<Vec<FileEntry>, String> {
     fsops::list_files(Path::new(&dir), &extension).map_err(|e| e.to_string())
+}
+
+/// Read-only: the run logs under make-engine's .jp folder.
+#[tauri::command]
+async fn list_logs(dir: String) -> Result<Vec<LogFileEntry>, String> {
+    fsops::list_logs(Path::new(&dir)).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -85,6 +91,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             list_files,
+            list_logs,
             read_text,
             save_text,
             list_backups,

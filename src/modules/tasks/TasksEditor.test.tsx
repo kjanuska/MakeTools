@@ -14,6 +14,8 @@ vi.mock("../../lib/settings", () => ({
   setShortcutOverrides: vi.fn(async () => {}),
   getSites: vi.fn(),
   setSites: vi.fn(async () => {}),
+  getLogsPath: vi.fn(async () => null),
+  setLogsPath: vi.fn(async () => {}),
 }));
 vi.mock("../../lib/dialogs", () => ({
   pickFolder: vi.fn(),

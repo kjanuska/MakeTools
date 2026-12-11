@@ -1,0 +1,135 @@
+/* Logs tab */
+
+:root {
+  --warn: #b45309;
+  --mark-bg: #fde68a;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --warn: #fbbf24;
+    --mark-bg: #6b5314;
+  }
+}
+
+.logs-home {
+  max-width: 520px;
+}
+
+/* The log fills the main area; its two panes scroll on their own. */
+.log-view {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.log-search {
+  min-width: 320px;
+}
+
+.log-summary {
+  margin: 6px 0;
+}
+
+.log-body {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(300px, 420px) 1fr;
+  gap: 16px;
+}
+
+.log-pane {
+  min-height: 0;
+  overflow: auto;
+  border-top: 1px solid var(--border);
+}
+
+.log-table {
+  width: 100%;
+  margin-bottom: 0;
+}
+
+.log-table th {
+  position: sticky;
+  top: 0;
+  background: var(--bg);
+  z-index: 1;
+}
+
+.log-entry {
+  cursor: pointer;
+}
+
+.log-entry[aria-selected="true"] td {
+  background: var(--accent-bg);
+}
+
+.log-entry button.link {
+  white-space: nowrap;
+}
+
+.log-time {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.timeline-head {
+  display: flex;
+  align-items: baseline;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.timeline-head h3 {
+  margin: 8px 0;
+}
+
+.log-lines td {
+  vertical-align: top;
+}
+
+.log-message {
+  word-break: break-word;
+  font-family: Consolas, "Cascadia Mono", monospace;
+  font-size: 13px;
+}
+
+.log-line.level-warn .log-level {
+  color: var(--warn);
+}
+
+.log-line.level-error .log-level,
+.log-line.level-error .log-message {
+  color: var(--error);
+}
+
+.log-line.continuation .log-message {
+  padding-left: 24px;
+}
+
+.repeat-count {
+  padding: 0 6px;
+  font-family: "Segoe UI", system-ui, sans-serif;
+  font-size: 12px;
+}
+
+.repeat-count[aria-expanded="true"] {
+  background: var(--accent-bg);
+  color: var(--accent);
+}
+
+mark {
+  background: var(--mark-bg);
+  color: inherit;
+}
+
+/* The lines of an expanded ×N row, under it. */
+.log-line.repeat-line td {
+  background: var(--panel);
+}
+
+.log-line.repeat-line .log-time {
+  padding-left: 22px;
+}

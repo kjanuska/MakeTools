@@ -100,6 +100,49 @@ pub fn list_files(dir: &Path, extension: &str) -> io::Result<Vec<FileEntry>> {
 
 #[derive(Debug, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
+pub struct LogFileEntry {
+    pub name: String,
+    pub path: String,
+    pub size: u64,
+    pub modified_ms: u64,
+    /// The run folder (under `.jp`) whose `logs` folder holds the file.
+    pub run: String,
+}
+
+/// make-engine's run logs: `<jp>/<run>/logs/*.log` for every run folder
+/// except `jre`. Run folders without a `logs` folder are skipped. Read-only.
+/// Sorted by run folder, then file name; the app orders them by start time.
+pub fn list_logs(jp_dir: &Path) -> io::Result<Vec<LogFileEntry>> {
+    let mut out = Vec::new();
+    for entry in fs::read_dir(jp_dir)? {
+        let entry = entry?;
+        if !entry.file_type()?.is_dir() {
+            continue;
+        }
+        let run = entry.file_name().to_string_lossy().into_owned();
+        if run.eq_ignore_ascii_case("jre") {
+            continue;
+        }
+        let logs = entry.path().join("logs");
+        if !logs.is_dir() {
+            continue;
+        }
+        for f in list_files(&logs, "log")? {
+            out.push(LogFileEntry {
+                name: f.name,
+                path: f.path,
+                size: f.size,
+                modified_ms: f.modified_ms,
+                run: run.clone(),
+            });
+        }
+    }
+    out.sort_by(|a, b| (a.run.to_lowercase(), a.name.to_lowercase()).cmp(&(b.run.to_lowercase(), b.name.to_lowercase())));
+    Ok(out)
+}
+
+#[derive(Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
 pub struct TextFile {
     /// The file's exact contents, including a BOM if present.
     pub text: String,
@@ -426,6 +469,60 @@ mod tests {
     fn list_files_errors_on_missing_dir() {
         let e = env();
         assert!(list_files(&e.data.join("nope"), "csv").is_err());
+    }
+
+    // ---- list_logs ----
+
+    #[test]
+    fn lists_logs_of_every_run_folder() {
+        let e = env();
+        let jp = &e.data;
+        for run in ["b111", "a222"] {
+            fs::create_dir_all(jp.join(run).join("logs")).unwrap();
+            fs::write(jp.join(run).join("make-engine.exe"), "x").unwrap();
+            fs::write(jp.join(run).join("jp_status.txt"), "x").unwrap();
+        }
+        fs::write(jp.join("b111/logs/app-2026-12-10_11-43-08.log"), "12345").unwrap();
+        fs::write(jp.join("b111/logs/app-2026-12-10_10-54-31.LOG"), "").unwrap();
+        fs::write(jp.join("b111/logs/notes.txt"), "").unwrap();
+        fs::create_dir(jp.join("b111/logs/old.log")).unwrap();
+        fs::write(jp.join("a222/logs/app-2026-12-09_11-16-29.log"), "").unwrap();
+        // jre is skipped even with a logs folder; a run without logs is skipped.
+        fs::create_dir_all(jp.join("JRE/logs")).unwrap();
+        fs::write(jp.join("JRE/logs/x.log"), "").unwrap();
+        fs::create_dir(jp.join("c333")).unwrap();
+        fs::write(jp.join("stray.log"), "").unwrap();
+
+        let logs = list_logs(jp).unwrap();
+        let got: Vec<_> = logs.iter().map(|l| (l.run.as_str(), l.name.as_str())).collect();
+        assert_eq!(
+            got,
+            [
+                ("a222", "app-2026-12-09_11-16-29.log"),
+                ("b111", "app-2026-12-10_10-54-31.LOG"),
+                ("b111", "app-2026-12-10_11-43-08.log"),
+            ]
+        );
+        assert_eq!(logs[2].size, 5);
+        assert_eq!(PathBuf::from(&logs[2].path), jp.join("b111").join("logs").join("app-2026-12-10_11-43-08.log"));
+        assert!(logs[2].modified_ms > 0);
+    }
+
+    #[test]
+    fn list_logs_of_empty_and_missing_folders() {
+        let e = env();
+        assert!(list_logs(&e.data).unwrap().is_empty());
+        assert!(list_logs(&e.data.join("nope")).is_err());
+    }
+
+    #[test]
+    fn list_logs_writes_nothing() {
+        let e = env();
+        fs::create_dir_all(e.data.join("r/logs")).unwrap();
+        fs::write(e.data.join("r/logs/a.log"), "line\r\n").unwrap();
+        list_logs(&e.data).unwrap();
+        assert_eq!(fs::read(e.data.join("r/logs/a.log")).unwrap(), b"line\r\n");
+        assert_eq!(fs::read_dir(e.data.join("r/logs")).unwrap().count(), 1);
     }
 
     // ---- read_text ----

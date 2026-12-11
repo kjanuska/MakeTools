@@ -1,6 +1,6 @@
 # Logs module spec
 
-Status: **draft, awaiting approval** (interview 2026-12-11).
+Status: **approved 2026-12-11** (interview 2026-12-11; the user answered the open questions and added search).
 
 A read-only tab for make-engine's run logs. The main goal is to see every event of one task in time order. Nothing in this module ever writes, renames or deletes a file.
 
@@ -27,34 +27,32 @@ This was observed in the 5 example logs on 2026-12-11: 406,641 lines, and every 
 - **Times have no date.** The date comes from the filename (`app-2026-12-10_23-44-52.log` started on 2026-12-10 at 23:44:52). A log can run past midnight (the example runs from 23:45 to 08:32 the next day), so a day is added whenever the time drops by more than 12 hours from the previous line.
 - Lines are mostly in time order, but a line can be 1 ms earlier than the one before it. Lines are sorted by full timestamp, and ties keep their file order.
 - **Task IDs restart in every run.** `TASK-0001` appears in every log, so a task is one task ID **within one log file**.
-- A line that doesn't match the pattern (none seen so far) is kept as-is. It's attached to the previous line's task, or to the program messages if it comes first, and shown with no time of its own. This handles possible multi-line messages such as stack traces.
+- A line that doesn't match the pattern (none seen so far) is kept as-is. It's attached to the previous line's task, or to a "(start of file)" program entry if it comes first, and shown with no time of its own. This handles possible multi-line messages such as stack traces.
 - Size: one example log is 109 MB with 381k lines. 307k of those are the same WARN (`Failed '…' -> Your shopping bag cannot currently be ordered …`).
 
 ## What the tab does
-1. **Logs list.** A Logs entry in the sidebar under Tasks. The file list shows every log from every run folder, **newest first** by the start time in its filename. Each row shows the start date/time. Clicking one opens it instantly with the usual loading spinner (`useFileLoad`).
-2. **Tasks in a log.** One row per task: **task ID, site, and the time of its latest line**, with no other stats. Sorted by latest line, **newest first**.
-3. **One task's timeline.** Clicking a task shows all of its lines in time order, **newest first**: time, level and message. WARN and ERROR are colored.
-   - **Back-to-back repeats are collapsed:** consecutive lines with the same level and message become one row, `×523` with the time range (first–last). Clicking it expands the individual lines.
+1. **Logs list.** A Logs tab in the sidebar after Tasks, before Settings. The file list shows every log from every run folder, **newest first** by the start time in its filename (the modified time if the name has none). Each row shows the start date and time and the size; hovering shows `<run>\logs\<file>`. Clicking one opens it at once with the usual loader (`useFileLoad`). Refresh lists again, and a log that grew is read again.
+2. **Tasks in a log.** One row per task: **task ID, site, and its start–end time** (first and last line), with no other stats. Sorted by last line, **newest first**. The site is just a column, not a grouping.
+   - **Program entries:** each program source (`CsvUtil`, `Webhook`, …) is an entry of its own, listed above the tasks (newest first), with "Program" in the site column. It opens the same timeline.
+3. **One entry's timeline** (beside the list). Clicking a task shows all of its lines in time order, **newest first**: time, level and message. WARN and ERROR are colored. Times show the date only when it's not the log's start day (`Dec 11 00:00:02.000`).
+   - **Back-to-back repeats are collapsed:** consecutive lines with the same level and message become one row, `×523` with the time range (first–last). Clicking `×523` expands the individual lines under it, and clicking it again hides them.
+4. **Search per log** (added 2026-12-11 at the user's request: "searches any word in the log files"). A search box above the log finds plain text, case-insensitive, anywhere in a line (message, time, level, site or task ID).
+   - The list shows only entries with a matching line, and the status line says "N matching lines in M entries".
+   - The open timeline shows only matching lines. An "Only matching lines" checkbox, on by default, brings back the rest. Every match is marked.
+   - Ctrl+F (the Find shortcut) focuses the search box while Logs is open, and the Refresh shortcut lists the logs again.
+5. **Settings** has a "Logs folder (.jp)" section with the path and Change folder…. Until it's set, the Logs tab shows "Choose .jp folder".
 
 ## Not included (not asked for)
 - Editing, deleting or cleaning up logs or run folders.
 - Merging tasks across runs.
-- Per-task stats (line counts, error counts, last message), filters and text search.
-- Watching a log that's still being written. You reopen it to see new lines.
+- Per-task stats (line counts, error counts, last message), and filters by site or level.
+- Searching across all logs at once.
+- Watching a log that's still being written. Refresh, then reopen it, to see new lines.
 
-## Open questions
-1. "Time of the log" in the task list: I read this as the time of the task's **latest** line, which is also the sort key. Should it be the first line's time, or both (first–last)?
-2. Program messages (`CsvUtil`, `Webhook`, …) aren't tied to a task. Should they show as one extra "Program" entry at the top of the task list with the same timeline view, or be left out?
-3. Should the site be shown in the task list only, or also as a grouping (tasks listed under a heading per site)?
-
-## Build plan (after approval)
-- Rust (file I/O only): `list_logs(jp_dir)`, which returns each `logs/*.log` with its run folder, name and size. Reading uses the existing `read_text`. Nothing writes.
-- `src/lib/formats/logs.ts`: a pure parser (line → time/level/site/task/message, date from filename, midnight rollover, unparseable lines), plus grouping by task, sorting, and collapsing repeats.
-- `src/modules/logs/`: a store (each log is parsed once and cached by file size and modified time), the task list and the timeline. Long lists use `VirtualBody`.
-- Tests:
-  - parser: both line kinds, every level, CRLF/LF, last line with or without a newline, empty lines, unparseable and multi-line lines, the midnight rollover, 1 ms out-of-order lines, the date from the filename, and a bad filename
-  - grouping: the same task ID in two files stays separate; sorting newest first; repeat collapsing (runs, interrupted runs, level changes)
-  - Rust: `list_logs` against a temp folder (skips `jre`, folders without `logs`, and non-`.log` files)
-  - UI: the list, the timeline, and expanding a collapsed row
-  - real-file tests on `examples/.jp` when present (every line parses, and the counts per task add up to the line total), plus a timing check on the 109 MB log
-- Test fixtures are synthetic. The real logs stay in `examples/`, which is git-ignored.
+## Build notes (2026-12-11)
+- Rust (file I/O only, read-only): `list_logs(dir)` in `fsops.rs` returns each `<run>/logs/*.log` (`name`, `path`, `size`, `modifiedMs`, `run`). It skips `jre` (any case), run folders without `logs`, and non-`.log` files. Reading uses the existing `read_text`.
+- `src/lib/formats/logs.ts` is pure: `parseLog(text, fileName)` returns entries (program sources first, then tasks, each newest first, with their lines oldest first). Also `collapseRepeats`, `searchMatcher`/`searchLog` and the time formatting. Times are wall-clock ms (the file's date and time counted as UTC), so they're shown exactly as written. A time more than 12 h below the previous line means midnight passed. A stable sort fixes 1 ms out-of-order lines.
+- `src/modules/logs/store.ts`: `LogStore` (a `FileSource` for `useFileLoad`; one read per file version, keyed by size and modified time), `sortLogs` and `useLogFiles`. Views: `src/modules/logs/LogsViews.tsx`, `logs.css`. Both lists use `VirtualBody`.
+- Setting: `logsPath` in `settings.json` (`getLogsPath`/`setLogsPath`).
+- Speed on the 109 MB example: parsed in about 0.5 s, and a search over all 381k lines takes about 0.13 s.
+- Tests: `src/lib/formats/logs.test.ts` (parser, rollover, out-of-order lines, continuations, BOM/LF/CRLF/no final newline, repeats, search, formatting), `logs.real.test.ts` (every example log when `examples/.jp` exists or `LOGS_JP_DIR` is set: each line in exactly one entry, sorted, nothing unparseable, past-midnight log ends on Dec 11), `src/modules/logs/Logs.test.tsx` (tab, folder prompt, list order, entries, timeline, expand, search, Settings, never writes, refresh re-reads) and 3 Rust tests for `list_logs`.

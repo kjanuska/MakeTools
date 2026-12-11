@@ -17,6 +17,8 @@ vi.mock("./lib/settings", () => ({
   setShortcutOverrides: vi.fn(async () => {}),
   getSites: vi.fn(async () => ["kith.com"]),
   setSites: vi.fn(async () => {}),
+  getLogsPath: vi.fn(async () => null),
+  setLogsPath: vi.fn(async () => {}),
 }));
 vi.mock("./lib/dialogs", () => ({ pickFolder: vi.fn(), confirmAction: vi.fn(), askSaveDiscardCancel: vi.fn(), showMessage: vi.fn() }));
 vi.mock("./lib/window", () => ({ guardWindowClose: vi.fn() }));
@@ -148,7 +150,7 @@ describe("folder selection", () => {
     render(<App />);
     const nav = await screen.findByRole("navigation", { name: "Modules" });
     const tabs = within(nav).getAllByRole("button").map((b) => b.textContent);
-    expect(tabs).toEqual(["Accounts", "Profiles", "Proxies", "Tasks", "Settings"]);
+    expect(tabs).toEqual(["Accounts", "Profiles", "Proxies", "Tasks", "Logs", "Settings"]);
     expect(document.querySelector(".topbar button")).toBeNull();
 
     const settings = within(nav).getByRole("button", { name: "Settings" });
@@ -187,15 +189,15 @@ describe("modules and file list", () => {
     render(<App />);
     const nav = await screen.findByRole("navigation", { name: "Modules" });
     const tabs = within(nav).getAllByRole("button");
-    expect(tabs.map((t) => t.textContent)).toEqual(["Accounts", "Profiles", "Proxies", "Tasks", "Settings"]);
+    expect(tabs.map((t) => t.textContent)).toEqual(["Accounts", "Profiles", "Proxies", "Tasks", "Logs", "Settings"]);
     const icons = tabs.map((t) => t.querySelector("svg.module-icon")!);
-    expect(icons.map((i) => i.getAttribute("data-icon"))).toEqual(["accounts", "profiles", "proxies", "tasks", "settings"]);
+    expect(icons.map((i) => i.getAttribute("data-icon"))).toEqual(["accounts", "profiles", "proxies", "tasks", "logs", "settings"]);
     for (const i of icons) {
       expect(i.getAttribute("aria-hidden")).toBe("true");
       expect(i.childElementCount).toBeGreaterThan(0);
     }
     // Drawn differently, not one icon repeated.
-    expect(new Set(icons.map((i) => i.innerHTML)).size).toBe(5);
+    expect(new Set(icons.map((i) => i.innerHTML)).size).toBe(6);
     for (const name of ["Accounts", "Profiles", "Proxies", "Tasks"]) {
       expect(within(nav).getByRole("button", { name })).toBeTruthy();
     }
