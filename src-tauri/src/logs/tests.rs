@@ -513,10 +513,18 @@ fn example_logs() -> Vec<std::path::PathBuf> {
     crate::fsops::list_logs(&jp).map(|l| l.into_iter().map(|f| f.path.into()).collect()).unwrap_or_default()
 }
 
+/// Example logs bigger than this are skipped by example_logs_index_every_line_once.
+const EXAMPLE_MAX_BYTES: u64 = 512 << 20;
+
 #[test]
 fn example_logs_index_every_line_once() {
     for path in example_logs() {
         let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        // This test reads each file whole to check it; huge logs are for the big_log timing test.
+        if std::fs::metadata(&path).unwrap().len() > EXAMPLE_MAX_BYTES {
+            eprintln!("{name}: skipped (over 512 MB; see big_log)");
+            continue;
+        }
         let bytes = std::fs::read(&path).unwrap();
         let non_empty = bytes.split(|&b| b == b'\n').filter(|l| !l.is_empty() && *l != b"\r").count() as u64;
         let t0 = std::time::Instant::now();
