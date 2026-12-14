@@ -288,15 +288,82 @@ describe("task builder: field editors", () => {
     ]);
   });
 
-  it("cart quantity and delay are spin buttons; size and color are text", async () => {
+  it("cart quantity and delay are spin buttons; color is text", async () => {
     backend({ "b.csv": taskFile([task()]) });
     await openFile("b.csv");
     const qty = field("Cart Quantity for input 1 1");
     expect([qty.type, qty.min, qty.step]).toEqual(["number", "1", "1"]);
     const delay = field("Delay (ms) for input 1 1");
     expect([delay.type, delay.min, delay.step]).toEqual(["number", "0", "100"]);
-    expect(field("Size for input 1 1").type).toBe("text");
     expect(field("Color for input 1 1").type).toBe("text");
+  });
+
+  const SIZE = "Size for input 1 1";
+  const sizeMenu = () => within(screen.getByRole("dialog", { name: `Edit ${SIZE}` }));
+  const tick = (name: string) => fireEvent.click(sizeMenu().getByRole("checkbox", { name }));
+  const shown = () => screen.getByLabelText(SIZE).querySelector(".size-list")!.textContent;
+
+  it("size: ticked in a dropdown, shown as a list, saved joined with &", async () => {
+    const { disk, saves } = backend({ "b.csv": taskFile([task({ name: "1", size: "4&9" })]) });
+    await openFile("b.csv");
+    expect(shown()).toBe("4, 9");
+    expect(btn("Save").disabled).toBe(true);
+    fireEvent.click(screen.getByLabelText(SIZE));
+    const options = sizeMenu().getAllByRole("checkbox") as HTMLInputElement[];
+    expect(options).toHaveLength(26);
+    expect(options.filter((o) => o.checked).map((o) => o.parentElement!.textContent!.trim())).toEqual(["4", "9"]);
+    expect(options[25].parentElement!.textContent!.trim()).toBe("Custom");
+    // The dropdown stays open for several picks.
+    tick("10");
+    tick("8.5");
+    tick("10");
+    expect(shown()).toBe("4, 8.5, 9");
+    fireEvent.mouseDown(document.body);
+    expect(screen.queryByRole("dialog", { name: `Edit ${SIZE}` })).toBeNull();
+    fireEvent.click(btn("Save"));
+    await waitFor(() => expect(saves()).toHaveLength(1));
+    expect(disk.get(`${ROOT}\\task\\b.csv`)).toBe(taskFile([task({ name: "1", size: "4&8.5&9" })]));
+  });
+
+  it("size: Custom is free text, and stays a text box while a list of sizes is typed", async () => {
+    const { disk, saves } = backend({ "b.csv": taskFile([task({ name: "1", size: "9&10" })]) });
+    await openFile("b.csv");
+    fireEvent.click(screen.getByLabelText(SIZE));
+    tick("Custom");
+    expect(screen.queryByRole("dialog", { name: `Edit ${SIZE}` })).toBeNull();
+    expect([field(SIZE).tagName, field(SIZE).value]).toEqual(["INPUT", "9&10"]);
+    set(SIZE, "9");
+    expect(field(SIZE).tagName).toBe("INPUT");
+    set(SIZE, "Medium&Large");
+    fireEvent.click(btn("Save"));
+    await waitFor(() => expect(saves()).toHaveLength(1));
+    expect(disk.get(`${ROOT}\\task\\b.csv`)).toBe(taskFile([task({ name: "1", size: "Medium&Large" })]));
+  });
+
+  it("size: a value that isn't a list of sizes opens as custom; picking a size replaces it", async () => {
+    backend({ "b.csv": taskFile([task({ name: "1", size: "random" })]) });
+    await openFile("b.csv");
+    expect(field(SIZE).value).toBe("random");
+    const pick = () => fireEvent.click(btn(`Pick sizes: ${SIZE}`));
+    pick();
+    expect((sizeMenu().getByRole("checkbox", { name: "Custom" }) as HTMLInputElement).checked).toBe(true);
+    tick("11");
+    expect(shown()).toBe("11");
+    // Unticking the last size leaves nothing picked, which is a problem to fix.
+    tick("11");
+    expect(shown()).toBe("Pick sizes…");
+    expect(btn("Save").disabled).toBe(true);
+    // Escape closes the dropdown.
+    fireEvent.keyDown(sizeMenu().getByRole("checkbox", { name: "11" }), { key: "Escape" });
+    expect(screen.queryByRole("dialog", { name: `Edit ${SIZE}` })).toBeNull();
+  });
+
+  it("size: unticking Custom clears text that isn't a list of sizes", async () => {
+    backend({ "b.csv": taskFile([task({ name: "1", size: "random" })]) });
+    await openFile("b.csv");
+    fireEvent.click(btn(`Pick sizes: ${SIZE}`));
+    tick("Custom");
+    expect(shown()).toBe("Pick sizes…");
   });
 });
 

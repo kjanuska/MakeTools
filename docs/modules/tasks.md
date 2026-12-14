@@ -49,7 +49,7 @@ All rules live in `src/lib/rules/tasks.ts`, using the same engine and one-line-p
 | proxyGroup | **dropdown** of `proxy/*.txt` | required; must exist |
 | accountGroup | **dropdown** of `account/*.txt` | required; must exist |
 | input | text box showing the raw value | required; cleaned up automatically; no classifying or lowercasing |
-| size | text box showing the raw value | required; free string, e.g. `9&9.5&10`, `Medium&Large`, `whole` |
+| size | text box showing the raw value (the builder has a size picker, see Build notes 3b) | required; free string, e.g. `9&9.5&10`, `Medium&Large`, `whole` |
 | color | text box showing the raw value | required; free string (the 2 current rows with an empty color will show as errors) |
 | site | **dropdown** of the global site list, plus **"Add site…"** | required; must be in the list |
 | mode | text box showing the raw value (the builder has the parts editor, see Modes) | required; must split into known parts |
@@ -184,6 +184,10 @@ The user doesn't edit tasks one row at a time. They think of a task file as a **
     - With several inputs, the panels start collapsed. A lone input's panel starts open, and a newly added input's opens so it can be filled in.
     - A new input copies the last input's splits (its own copy), or one empty value per field if there's no input yet.
     - A panel's open state stays with its input when an input above it is removed.
+  - **Size picker** (2026-12-14, at the user's request; `SizePicker.tsx`, `sizes.ts`): size is a dropdown of shoe sizes to tick, 3.5–18 with no halves after 13, shown as a list ("4, 8.5, 9"). The file value is still joined with `&` (`4&8.5&9`).
+    - **Custom** at the bottom switches to a free text box. Values that aren't a plain list of sizes (`random`, `S&M`, a repeated size) open as custom, showing the exact text. Ticking a size replaces such text, and unticking Custom clears it.
+    - Other numeric sizes already in a file (e.g. 13.5) show in the list and as a ticked option while they're picked.
+    - A ticked size goes before the first bigger one; the rest keep their order.
   - **Field names:** fields show readable names such as "Proxy Group" and "Cart Quantity", with a short hint under each. The file keeps its own column names.
   - **% lists** (inputs and every split):
     - A dashed **"+"** row adds a row, and × removes one.

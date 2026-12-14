@@ -9,6 +9,7 @@ import type { CellType, TableUI } from "../../components/table/types";
 import { TASK_COL as C, TASK_FIELDS } from "../../lib/formats/tasks";
 import { MODE_PARTS, splitMode } from "../../lib/rules/tasks";
 import { BreakdownView } from "./BreakdownView";
+import { SizePicker } from "./SizePicker";
 import "./tasks.css";
 import {
   breakdown,
@@ -61,7 +62,7 @@ const SPLIT_HINTS: Record<SplitField, string> = {
   proxyGroup: "Which proxy list the tasks use",
   mode: "Full mode, e.g. preloadwait",
   site: "Which site the tasks run on",
-  size: "e.g. random, 9&9.5&10",
+  size: "Shoe sizes, or Custom for anything else, e.g. random",
   color: "e.g. random",
   accountGroup: "Which account list the tasks use",
   cartQuantity: "Items per checkout",
@@ -251,17 +252,21 @@ function SplitEditor({
       label={label}
       onChange={onChange}
       newItem={() => ({ value: "", percent: 0 })}
-      renderItem={(p, i, set) => (
-        <Cell
-          type={type}
-          field={field}
-          value={p.value}
-          values={NO_ROW}
-          ctx={ctx}
-          label={`${label} ${i + 1}`}
-          onChange={(value) => set({ value })}
-        />
-      )}
+      renderItem={(p, i, set) =>
+        field === "size" ? (
+          <SizePicker value={p.value} label={`${label} ${i + 1}`} onChange={(value) => set({ value })} />
+        ) : (
+          <Cell
+            type={type}
+            field={field}
+            value={p.value}
+            values={NO_ROW}
+            ctx={ctx}
+            label={`${label} ${i + 1}`}
+            onChange={(value) => set({ value })}
+          />
+        )
+      }
     />
   );
 }

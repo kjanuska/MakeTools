@@ -95,3 +95,52 @@ button.link.error {
     max-height: none;
   }
 }
+
+/* Size picker: the picked sizes (or the custom text) with a dropdown of sizes to tick. */
+.size-picker {
+  display: flex;
+  gap: 4px;
+  max-width: 260px;
+}
+
+.size-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  text-align: left;
+}
+
+.size-picker > .cell {
+  flex: 1;
+  width: 100%;
+}
+
+.size-list {
+  min-width: 0;
+}
+
+.size-menu {
+  min-width: 160px;
+}
+
+.size-options {
+  max-height: 260px;
+  overflow-y: auto;
+}
+
+.size-menu label {
+  display: block;
+  padding: 2px 4px;
+  cursor: pointer;
+}
+
+.size-menu label:hover {
+  background: var(--accent-bg);
+}
+
+.size-menu .size-custom {
+  margin-top: 4px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border);
+}
