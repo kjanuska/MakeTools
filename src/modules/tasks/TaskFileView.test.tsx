@@ -340,30 +340,52 @@ describe("task builder: field editors", () => {
     expect(disk.get(`${ROOT}\\task\\b.csv`)).toBe(taskFile([task({ name: "1", size: "Medium&Large" })]));
   });
 
-  it("size: a value that isn't a list of sizes opens as custom; picking a size replaces it", async () => {
-    backend({ "b.csv": taskFile([task({ name: "1", size: "random" })]) });
+  it("size: a value that isn't a list of sizes opens as custom; picking a size replaces it, and picking none is random", async () => {
+    const { disk, saves } = backend({ "b.csv": taskFile([task({ name: "1", size: "S&M" })]) });
     await openFile("b.csv");
-    expect(field(SIZE).value).toBe("random");
-    const pick = () => fireEvent.click(btn(`Pick sizes: ${SIZE}`));
-    pick();
+    expect(field(SIZE).value).toBe("S&M");
+    fireEvent.click(btn(`Pick sizes: ${SIZE}`));
     expect((sizeMenu().getByRole("checkbox", { name: "Custom" }) as HTMLInputElement).checked).toBe(true);
     tick("11");
     expect(shown()).toBe("11");
-    // Unticking the last size leaves nothing picked, which is a problem to fix.
     tick("11");
-    expect(shown()).toBe("Pick sizes…");
-    expect(btn("Save").disabled).toBe(true);
+    expect(shown()).toBe("random");
     // Escape closes the dropdown.
     fireEvent.keyDown(sizeMenu().getByRole("checkbox", { name: "11" }), { key: "Escape" });
     expect(screen.queryByRole("dialog", { name: `Edit ${SIZE}` })).toBeNull();
+    fireEvent.click(btn("Save"));
+    await waitFor(() => expect(saves()).toHaveLength(1));
+    expect(disk.get(`${ROOT}\\task\\b.csv`)).toBe(taskFile([task({ name: "1", size: "random" })]));
   });
 
-  it("size: unticking Custom clears text that isn't a list of sizes", async () => {
-    backend({ "b.csv": taskFile([task({ name: "1", size: "random" })]) });
+  it("size: random shows as nothing picked, and an emptied custom box means random", async () => {
+    const { disk, saves } = backend({ "b.csv": taskFile([task({ name: "1", size: "S&M" })]) });
     await openFile("b.csv");
+    // Unticking Custom drops the text.
     fireEvent.click(btn(`Pick sizes: ${SIZE}`));
     tick("Custom");
-    expect(shown()).toBe("Pick sizes…");
+    expect(shown()).toBe("random");
+    expect((sizeMenu().getAllByRole("checkbox") as HTMLInputElement[]).some((o) => o.checked)).toBe(false);
+    // Custom from random starts empty; typing "random" out shows it.
+    tick("Custom");
+    expect([field(SIZE).value, field(SIZE).placeholder]).toEqual(["", "random"]);
+    set(SIZE, "random");
+    expect(field(SIZE).value).toBe("random");
+    set(SIZE, "whole");
+    set(SIZE, "");
+    expect(field(SIZE).value).toBe("");
+    fireEvent.click(btn("Save"));
+    await waitFor(() => expect(saves()).toHaveLength(1));
+    expect(disk.get(`${ROOT}\\task\\b.csv`)).toBe(taskFile([task({ name: "1", size: "random" })]));
+  });
+
+  it("size: a new size row starts as random", async () => {
+    backend({ "b.csv": taskFile([task({ name: "1", size: "9" })]) });
+    await openFile("b.csv");
+    fireEvent.click(btn("Add Size for input 1"));
+    expect(screen.getByLabelText("Size for input 1 2").querySelector(".size-list")!.textContent).toBe("random");
+    expect(btn("Save").disabled).toBe(true); // one task: the counts don't change
+    expect(screen.queryByRole("list", { name: "Problems" })).toBeNull();
   });
 });
 

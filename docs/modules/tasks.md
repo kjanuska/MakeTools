@@ -185,7 +185,8 @@ The user doesn't edit tasks one row at a time. They think of a task file as a **
     - A new input copies the last input's splits (its own copy), or one empty value per field if there's no input yet.
     - A panel's open state stays with its input when an input above it is removed.
   - **Size picker** (2026-12-14, at the user's request; `SizePicker.tsx`, `sizes.ts`): size is a dropdown of shoe sizes to tick, 3.5–18 with no halves after 13, shown as a list ("4, 8.5, 9"). The file value is still joined with `&` (`4&8.5&9`).
-    - **Custom** at the bottom switches to a free text box. Values that aren't a plain list of sizes (`random`, `S&M`, a repeated size) open as custom, showing the exact text. Ticking a size replaces such text, and unticking Custom clears it.
+    - **Custom** at the bottom switches to a free text box. Values that aren't a plain list of sizes (`S&M`, `whole`, a repeated size) open as custom, showing the exact text. Ticking a size replaces such text, and unticking Custom goes back to `random`.
+    - **Nothing picked or typed means `random`** (2026-12-14, at the user's request): the dropdown shows `random` with nothing ticked, an emptied custom box writes `random`, and new size rows and a first input start as `random`. An empty size already in a file is still flagged, not changed on its own.
     - Other numeric sizes already in a file (e.g. 13.5) show in the list and as a ticked option while they're picked.
     - A ticked size goes before the first bigger one; the rest keep their order.
   - **Field names:** fields show readable names such as "Proxy Group" and "Cart Quantity", with a short hint under each. The file keeps its own column names.

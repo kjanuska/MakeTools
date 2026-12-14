@@ -3,6 +3,7 @@
 // split across the other fields. `generateRows` turns a plan into one task row
 // per task; `inferPlan` reads a plan back from a file's rows; `breakdown`
 // counts the tasks of a file by each field.
+import { DEFAULT_SIZE } from "./sizes";
 import { cleanInput, TASK_COL as C, TASK_FIELDS, type TaskField } from "../../lib/formats/tasks";
 import { validateValue } from "../../lib/rules/engine";
 import { ALL_PROFILES, TASK_RULES } from "../../lib/rules/tasks";
@@ -371,9 +372,9 @@ function countValues(values: Iterable<string>): { value: string; count: number }
 const toSplit = (counts: { value: string; count: number }[], n: number): Split =>
   counts.map((c) => ({ value: c.value, percent: (c.count * 100) / n }));
 
-/** One empty value at 100% for each field. */
+/** One value at 100% for each field: empty, or the default for size. */
 export function emptySplits(): Record<SplitField, Split> {
-  return Object.fromEntries(SPLIT_FIELDS.map((f) => [f, [{ value: "", percent: 100 }]])) as Record<SplitField, Split>;
+  return Object.fromEntries(SPLIT_FIELDS.map((f) => [f, [{ value: f === "size" ? DEFAULT_SIZE : "", percent: 100 }]])) as Record<SplitField, Split>;
 }
 
 /**

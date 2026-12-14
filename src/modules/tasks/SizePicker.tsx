@@ -1,7 +1,8 @@
 // The task builder's size editor: a dropdown to tick shoe sizes in, with
-// "Custom" at the bottom for anything else as free text (random, S&M, …).
+// "Custom" at the bottom for anything else as free text (S&M, whole, …).
+// Nothing ticked or typed means "random".
 import { useEffect, useRef, useState } from "react";
-import { joinSizes, sizeOptions, splitSizes, toggleSize } from "./sizes";
+import { DEFAULT_SIZE, joinSizes, sizeOptions, splitSizes, toggleSize } from "./sizes";
 
 interface Props {
   /** The value as in the file, e.g. "9&9.5&10". */
@@ -15,7 +16,9 @@ export function SizePicker({ value, label, onChange }: Props) {
   const [customPicked, setCustomPicked] = useState(false);
   const boxRef = useRef<HTMLDivElement>(null);
   const toggleRef = useRef<HTMLButtonElement>(null);
-  const sizes = splitSizes(value);
+  /** The custom box was emptied: it stays empty while the value is "random". */
+  const [blank, setBlank] = useState(false);
+  const sizes = value === DEFAULT_SIZE ? [] : splitSizes(value);
   // A value that isn't a list of sizes can only be shown as text.
   const custom = customPicked || sizes === null;
 
@@ -30,14 +33,15 @@ export function SizePicker({ value, label, onChange }: Props) {
 
   const toggle = (size: string) => {
     setCustomPicked(false);
-    onChange(joinSizes(toggleSize(sizes ?? [], size)));
+    onChange(joinSizes(toggleSize(sizes ?? [], size)) || DEFAULT_SIZE);
   };
   const toggleCustom = () => {
     if (custom) {
       setCustomPicked(false);
-      if (sizes === null) onChange("");
+      if (sizes === null) onChange(DEFAULT_SIZE);
     } else {
       setCustomPicked(true);
+      setBlank(value === DEFAULT_SIZE);
       setOpen(false);
     }
   };
@@ -57,8 +61,8 @@ export function SizePicker({ value, label, onChange }: Props) {
         <input
           className="cell"
           aria-label={label}
-          value={value}
-          placeholder="e.g. random, S&M"
+          value={blank && value === DEFAULT_SIZE ? "" : value}
+          placeholder={DEFAULT_SIZE}
           spellCheck={false}
           autoComplete="off"
           // Only when Custom was just picked, not when a file with a custom size opens.
@@ -66,7 +70,9 @@ export function SizePicker({ value, label, onChange }: Props) {
           onChange={(e) => {
             // Stay a text box while typing, also when the text becomes a list of sizes.
             setCustomPicked(true);
-            onChange(e.target.value);
+            const empty = e.target.value.trim() === "";
+            setBlank(empty);
+            onChange(empty ? DEFAULT_SIZE : e.target.value);
           }}
         />
       )}
@@ -77,11 +83,14 @@ export function SizePicker({ value, label, onChange }: Props) {
         aria-label={custom ? `Pick sizes: ${label}` : label}
         aria-haspopup="dialog"
         aria-expanded={open}
-        title={custom ? "Pick sizes" : sizes.join(", ") || undefined}
+        title={custom ? "Pick sizes" : sizes.join(", ") || value || undefined}
         onClick={() => setOpen((o) => !o)}
       >
         {!custom && (
-          <span className={sizes.length ? "size-list" : "size-list muted"}>{sizes.join(", ") || "Pick sizes…"}</span>
+          // Empty only when the file's size is: that's flagged until something is picked.
+          <span className={sizes.length ? "size-list" : "size-list muted"}>
+            {sizes.join(", ") || value || "Pick sizes…"}
+          </span>
         )}
         <span aria-hidden="true">▾</span>
       </button>

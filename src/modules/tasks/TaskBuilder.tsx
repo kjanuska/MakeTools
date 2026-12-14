@@ -10,6 +10,7 @@ import { TASK_COL as C, TASK_FIELDS } from "../../lib/formats/tasks";
 import { MODE_PARTS, splitMode } from "../../lib/rules/tasks";
 import { BreakdownView } from "./BreakdownView";
 import { SizePicker } from "./SizePicker";
+import { DEFAULT_SIZE } from "./sizes";
 import "./tasks.css";
 import {
   breakdown,
@@ -62,7 +63,7 @@ const SPLIT_HINTS: Record<SplitField, string> = {
   proxyGroup: "Which proxy list the tasks use",
   mode: "Full mode, e.g. preloadwait",
   site: "Which site the tasks run on",
-  size: "Shoe sizes, or Custom for anything else, e.g. random",
+  size: "Random unless you pick sizes or type a custom one",
   color: "e.g. random",
   accountGroup: "Which account list the tasks use",
   cartQuantity: "Items per checkout",
@@ -251,7 +252,7 @@ function SplitEditor({
       items={split}
       label={label}
       onChange={onChange}
-      newItem={() => ({ value: "", percent: 0 })}
+      newItem={() => ({ value: field === "size" ? DEFAULT_SIZE : "", percent: 0 })}
       renderItem={(p, i, set) =>
         field === "size" ? (
           <SizePicker value={p.value} label={`${label} ${i + 1}`} onChange={(value) => set({ value })} />

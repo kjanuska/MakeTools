@@ -459,10 +459,10 @@ describe("newInput", () => {
     expect(like.splits.size[0].value).toBe("9");
   });
 
-  it("without one, every field has one empty value at 100%", () => {
+  it("without one, every field has one empty value at 100%, except size, which is random", () => {
     const n = newInput();
     expect(n.input).toBe("");
-    for (const f of SPLIT_FIELDS) expect(n.splits[f]).toEqual([{ value: "", percent: 100 }]);
+    for (const f of SPLIT_FIELDS) expect(n.splits[f]).toEqual([{ value: f === "size" ? "random" : "", percent: 100 }]);
   });
 });
 

@@ -7,6 +7,9 @@ export const COMMON_SIZES: readonly string[] = [
   ...["14", "15", "16", "17", "18"],
 ];
 
+/** The value when no size is picked or typed. */
+export const DEFAULT_SIZE = "random";
+
 /**
  * The sizes in a value, in its order; [] if it's empty. Null if it isn't a
  * plain list of different numeric sizes ("random", "S&M", "9&&10"), which only
