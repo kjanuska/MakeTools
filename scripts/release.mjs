@@ -1,9 +1,9 @@
-// `npm run release -- --summary "Faster loading" [--summary "..."] [--notes "Full notes"] [--publish] [--skip-tests]`
+// `npm run release -- --summary "Faster loading" [--summary "..."] [--notes "Full notes"] [--draft] [--skip-tests]`
 //
 // --summary (one per bullet, required): the few things users will notice,
 // shown in the app's update prompt with a link to the full notes. --notes: the
 // full notes on the GitHub release (default: the commit subjects).
-// --publish: offer it to users right away instead of leaving a draft.
+// --draft: leave a draft to try first, instead of offering it to users right away.
 //
 // Starts .github/workflows/release.yml, which builds the signed installer for
 // the current commit on Windows and creates the GitHub release, so this works
@@ -27,7 +27,7 @@ function main() {
     options: {
       summary: { type: "string", multiple: true, default: [] },
       notes: { type: "string", default: "" },
-      publish: { type: "boolean", default: false },
+      draft: { type: "boolean", default: false },
       "skip-tests": { type: "boolean", default: false },
     },
   });
@@ -61,7 +61,7 @@ function main() {
     commit,
     summary: values.summary.join("\n"),
     notes: values.notes,
-    publish: String(values.publish),
+    draft: String(values.draft),
     skip_tests: String(values["skip-tests"]),
   };
   const started = gh(["workflow", "run", "release.yml", "--repo", repo, "--ref", "main", "--json"], {
@@ -72,9 +72,9 @@ function main() {
 
   console.log(`\nGitHub is building it: https://github.com/${repo}/actions/workflows/release.yml`);
   console.log(
-    values.publish
-      ? "Installed apps will offer it once the build finishes."
-      : `It will be a draft. Try its installer, then publish it:\n  gh release edit ${tag} --repo ${repo} --draft=false --latest`,
+    values.draft
+      ? `It will be a draft. Try its installer, then publish it:\n  gh release edit ${tag} --repo ${repo} --draft=false --latest`
+      : "Installed apps will offer it once the build finishes.",
   );
 }
 

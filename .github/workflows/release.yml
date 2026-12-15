@@ -15,8 +15,8 @@ on:
       notes:
         description: Full GitHub notes (empty = commit subjects since the last release)
         default: ""
-      publish:
-        description: Publish right away instead of leaving a draft
+      draft:
+        description: Leave a draft instead of publishing right away
         type: boolean
         default: false
       skip_tests:
@@ -64,4 +64,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RELEASE_SUMMARY: ${{ inputs.summary }}
           RELEASE_NOTES: ${{ inputs.notes }}
-          RELEASE_PUBLISH: ${{ inputs.publish }}
+          RELEASE_DRAFT: ${{ inputs.draft }}

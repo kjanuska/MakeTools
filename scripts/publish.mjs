@@ -53,5 +53,5 @@ writeFileSync(notesFile, notes);
 
 const args = ["release", "create", tag, installer, latest, "--repo", repo, "--target", git("rev-parse", "HEAD")];
 args.push("--title", `Make Tools ${version}`, "--notes-file", notesFile);
-args.push(process.env.RELEASE_PUBLISH === "true" ? "--latest" : "--draft");
+args.push(process.env.RELEASE_DRAFT === "true" ? "--draft" : "--latest");
 execFileSync("gh", args, { cwd: ROOT, stdio: "inherit" });

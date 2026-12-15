@@ -26,13 +26,14 @@ The version is `major.minor.<commit count>`, for example `0.1.72`. `major.minor`
 npm run release -- --summary "Big files open much faster" --summary "New app icon"
 npm run release -- --summary "..." --notes "Full notes for GitHub"
 npm run release -- --summary "..." --skip-tests
-npm run release -- --summary "..." --publish
+npm run release -- --summary "..." --draft
 ```
-The result is a **draft** release, which clients don't see. Download its installer from the GitHub releases page and try it on Windows, then publish it:
+Once the build and its tests pass, the release is published and clients are offered the update on their next start. If anything fails, nothing is published.
+
+With `--draft`, the result is a draft release, which clients don't see. Download its installer from the GitHub releases page and try it on Windows, then publish it:
 ```
 gh release edit v0.1.100 --repo kjanuska/MakeTools --draft=false --latest
 ```
-`--publish` skips the draft and offers the update to clients as soon as the build finishes.
 
 There are two sets of notes:
 - **In the app** (`--summary`, required, one per bullet): a few short bullets about what users will see or feel, like "Big files open much faster". No technical details, no filler. The update prompt shows them, followed by a "Full release notes" link that opens the GitHub release in the browser (`tauri-plugin-opener`, allowed for `https://github.com/*` only). Apps from before 0.1.86 show the link as plain text.
