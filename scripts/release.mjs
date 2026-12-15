@@ -1,27 +1,16 @@
-// `npm run release -- --summary "Faster loading" [--summary "..."] [--notes "Full notes"] [--skip-tests]`
+// `npm run release -- --summary "Faster loading" [--summary "..."] [--notes "Full notes"] [--publish] [--skip-tests]`
 //
 // --summary (one per bullet, required): the few things users will notice,
 // shown in the app's update prompt with a link to the full notes. --notes: the
 // full notes on the GitHub release (default: the commit subjects).
+// --publish: offer it to users right away instead of leaving a draft.
 //
-// Builds a signed installer for the current commit and publishes it as a
-// GitHub release, so installed apps get the update prompt. Needs the GitHub
-// CLI (`gh auth login`) and the signing key from docs/RELEASING.md.
+// Starts .github/workflows/release.yml, which builds the signed installer for
+// the current commit on Windows and creates the GitHub release, so this works
+// from any OS. Needs the GitHub CLI (`gh auth login`), see docs/RELEASING.md.
 import { spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
-import { join } from "node:path";
-import {
-  assetUrl,
-  builtInstallerName,
-  inAppNotes,
-  installerAssetName,
-  latestJson,
-  notesFromSubjects,
-  releasePageUrl,
-  releaseRepo,
-  tagFor,
-} from "./release-lib.mjs";
+import { parseArgs } from "node:util";
+import { inAppNotes, releasePageUrl, releaseRepo, tagFor } from "./release-lib.mjs";
 import { ROOT, currentVersion, git, tauriConfig } from "./version.mjs";
 
 function fail(msg) {
@@ -29,96 +18,68 @@ function fail(msg) {
   process.exit(1);
 }
 
-function run(cmd, args, env) {
-  const r = spawnSync(cmd, args, { cwd: ROOT, stdio: "inherit", shell: true, env: { ...process.env, ...env } });
-  if (r.status !== 0) fail(`${cmd} ${args[0] ?? ""} failed`);
+function gh(args, options) {
+  return spawnSync("gh", args, { cwd: ROOT, encoding: "utf8", ...options });
 }
 
-function argValue(name) {
-  const i = process.argv.indexOf(name);
-  return i === -1 ? undefined : process.argv[i + 1];
-}
-
-function argValues(name) {
-  return process.argv.flatMap((a, i) => (a === name && i + 1 < process.argv.length ? [process.argv[i + 1]] : []));
-}
-
-const config = tauriConfig();
-const repo = (() => {
-  try {
-    return releaseRepo(config.plugins?.updater?.endpoints?.[0]);
-  } catch (e) {
-    fail(e.message);
+function main() {
+  const { values } = parseArgs({
+    options: {
+      summary: { type: "string", multiple: true, default: [] },
+      notes: { type: "string", default: "" },
+      publish: { type: "boolean", default: false },
+      "skip-tests": { type: "boolean", default: false },
+    },
+  });
+  if (!values.summary.some((s) => s.trim())) {
+    throw new Error('add --summary "..." (one per bullet): the few things users will notice, for the in-app update prompt.');
   }
-})();
 
-if (git("status", "--porcelain")) fail("there are uncommitted changes. Commit them first, so the version matches a commit.");
-if (spawnSync("gh", ["--version"], { shell: true }).status !== 0) {
-  fail("the GitHub CLI isn't installed. Install it (winget install GitHub.cli) and run `gh auth login`.");
+  const repo = releaseRepo(tauriConfig().plugins?.updater?.endpoints?.[0]);
+  if (gh(["auth", "status"]).status !== 0) {
+    throw new Error("the GitHub CLI isn't installed or logged in. Install it (https://cli.github.com) and run `gh auth login`.");
+  }
+
+  // GitHub builds what's pushed, so it has to be exactly what's here.
+  if (git("status", "--porcelain")) throw new Error("there are uncommitted changes. Commit and push them first.");
+  git("fetch", "--quiet", "--tags", "origin", "main");
+  const commit = git("rev-parse", "HEAD");
+  if (commit !== git("rev-parse", "origin/main")) {
+    throw new Error("this commit isn't the latest one on origin/main. Push or pull first.");
+  }
+
+  const version = currentVersion();
+  const tag = tagFor(version);
+  if (git("tag", "--list", tag)) throw new Error(`${tag} was already released. Make a commit first.`);
+  if (gh(["release", "view", tag, "--repo", repo]).status === 0) {
+    throw new Error(`${tag} already has a draft. Publish it, or delete it first: gh release delete ${tag} --repo ${repo}`);
+  }
+
+  console.log(`Releasing Make Tools ${version} to ${repo}\n\nIn the app:\n${inAppNotes(values.summary, releasePageUrl(repo, version))}\n`);
+
+  const inputs = {
+    commit,
+    summary: values.summary.join("\n"),
+    notes: values.notes,
+    publish: String(values.publish),
+    skip_tests: String(values["skip-tests"]),
+  };
+  const started = gh(["workflow", "run", "release.yml", "--repo", repo, "--ref", "main", "--json"], {
+    input: JSON.stringify(inputs),
+    stdio: ["pipe", "inherit", "inherit"],
+  });
+  if (started.status !== 0) throw new Error("couldn't start the release workflow.");
+
+  console.log(`\nGitHub is building it: https://github.com/${repo}/actions/workflows/release.yml`);
+  console.log(
+    values.publish
+      ? "Installed apps will offer it once the build finishes."
+      : `It will be a draft. Try its installer, then publish it:\n  gh release edit ${tag} --repo ${repo} --draft=false --latest`,
+  );
 }
 
-const version = currentVersion();
-const tag = tagFor(version);
-if (git("tag", "--list", tag)) fail(`${tag} was already released. Make a commit first.`);
-
-const summary = argValues("--summary");
-if (!summary.some((s) => s.trim())) {
-  fail('add --summary "..." (one per bullet): the few things users will notice, for the in-app update prompt.');
+try {
+  main();
+} catch (e) {
+  fail(e.message);
 }
-const appNotes = inAppNotes(summary, releasePageUrl(repo, version));
-
-const lastTag = git("tag", "--list", "v*", "--sort=-v:refname").split("\n")[0];
-const notes =
-  argValue("--notes") ??
-  notesFromSubjects(git("log", "--format=%s", lastTag ? `${lastTag}..HEAD` : "-20").split("\n"));
-
-console.log(`Releasing Make Tools ${version} to ${repo}\n\nIn the app:\n${appNotes}\n\nOn GitHub:\n${notes}\n`);
-
-if (!process.argv.includes("--skip-tests")) run("npm", ["test"]);
-
-const keyFile = join(homedir(), ".tauri", "make-tools.key");
-const signingEnv = {};
-if (!process.env.TAURI_SIGNING_PRIVATE_KEY) {
-  if (!existsSync(keyFile)) fail(`no signing key at ${keyFile} (see docs/RELEASING.md).`);
-  signingEnv.TAURI_SIGNING_PRIVATE_KEY = readFileSync(keyFile, "utf8");
-  signingEnv.TAURI_SIGNING_PRIVATE_KEY_PASSWORD = process.env.TAURI_SIGNING_PRIVATE_KEY_PASSWORD ?? "";
-}
-run("node", ["scripts/tauri.mjs", "build"], signingEnv);
-
-const bundleDir = join(ROOT, "src-tauri", "target", "release", "bundle", "nsis");
-const built = join(bundleDir, builtInstallerName(config.productName, version));
-if (!existsSync(built) || !existsSync(`${built}.sig`)) fail(`can't find ${built} and its .sig`);
-
-const outDir = join(ROOT, "src-tauri", "target", "release", "upload");
-rmSync(outDir, { recursive: true, force: true });
-mkdirSync(outDir, { recursive: true });
-const assetName = installerAssetName(version);
-copyFileSync(built, join(outDir, assetName));
-writeFileSync(
-  join(outDir, "latest.json"),
-  latestJson({
-    version,
-    notes: appNotes,
-    pubDate: new Date().toISOString(),
-    signature: readFileSync(`${built}.sig`, "utf8"),
-    url: assetUrl(repo, version, assetName),
-  }),
-);
-const notesFile = join(outDir, "notes.md");
-writeFileSync(notesFile, notes);
-
-run("gh", [
-  "release",
-  "create",
-  tag,
-  `"${join(outDir, assetName)}"`,
-  `"${join(outDir, "latest.json")}"`,
-  "--repo",
-  repo,
-  "--title",
-  `"Make Tools ${version}"`,
-  "--notes-file",
-  `"${notesFile}"`,
-]);
-git("tag", tag);
-console.log(`\nReleased ${version}. Installed apps will offer it on their next start.`);

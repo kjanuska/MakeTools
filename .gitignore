@@ -20,3 +20,6 @@ examples/
 
 # Dropbox metadata
 *com.dropbox.attrs
+
+# Signing keys: never commit
+*.key

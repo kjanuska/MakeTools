@@ -1,0 +1,67 @@
+# Builds the signed Windows installer and puts it on a GitHub release.
+# Started by `npm run release` (scripts/release.mjs), see docs/RELEASING.md.
+name: Release
+run-name: Release ${{ inputs.commit }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      commit:
+        description: Full SHA of the commit to release
+        required: true
+      summary:
+        description: In-app notes, one bullet per line
+        required: true
+      notes:
+        description: Full GitHub notes (empty = commit subjects since the last release)
+        default: ""
+      publish:
+        description: Publish right away instead of leaving a draft
+        type: boolean
+        default: false
+      skip_tests:
+        description: Skip the tests
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+
+jobs:
+  release:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.commit }}
+          # The version is the commit count and the notes need the tags.
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+
+      - run: npm ci
+
+      - if: ${{ !inputs.skip_tests }}
+        run: npm test
+
+      - name: Build the signed installer
+        run: npm run tauri build
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""
+
+      # Inputs go through env, never into the command, so notes can hold any text.
+      - name: Create the GitHub release
+        run: node scripts/publish.mjs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_SUMMARY: ${{ inputs.summary }}
+          RELEASE_NOTES: ${{ inputs.notes }}
+          RELEASE_PUBLISH: ${{ inputs.publish }}

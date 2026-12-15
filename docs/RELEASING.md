@@ -12,31 +12,36 @@ The version is `major.minor.<commit count>`, for example `0.1.72`. `major.minor`
 - Update now first goes through the usual Save all / Discard / Cancel prompt for unsaved changes (Cancel postpones the update). It then downloads the installer, checks its signature, installs it and restarts.
 - Later keeps an "Update to X" button in Settings → Updates. That section also has "Check for updates".
 - A failed check on start (for example when offline) is silent. A manual check shows the error.
-- Clients only see a version once it's published with `npm run release`. Commits on their own don't reach them.
+- Clients only see a version once its release is published. Commits and draft releases don't reach them.
 
 ## One-time setup
-1. **Signing key.** It's at `~/.tauri/make-tools.key`, outside the repo, with no password. It was generated on 2026-10-06, and its public key is in `tauri.conf.json`. **Back it up.** If it's lost, installed apps reject every future update, and clients have to reinstall by hand. Never commit it.
+1. **Signing key.** It's at `~/.tauri/make-tools.key`, outside the repo, with no password. It was generated on 2026-10-06, and its public key is in `tauri.conf.json`. **Back it up.** If it's lost, installed apps reject every future update, and clients have to reinstall by hand. Never commit it. GitHub Actions signs with a copy in the repo secret `TAURI_SIGNING_PRIVATE_KEY`, set with `gh secret set TAURI_SIGNING_PRIVATE_KEY --repo kjanuska/MakeTools < ~/.tauri/make-tools.key` (in PowerShell: `Get-Content -Raw $HOME\.tauri\make-tools.key | gh secret set TAURI_SIGNING_PRIVATE_KEY --repo kjanuska/MakeTools`).
 2. **GitHub repo for releases:** [kjanuska/MakeTools](https://github.com/kjanuska/MakeTools), which also holds the code and is `origin`. Clients download without logging in, so it has to stay **public**. If it ever goes private, move the releases to a separate public repo and change the endpoint in `tauri.conf.json`.
-3. Install the GitHub CLI and log in: `winget install GitHub.cli`, then `gh auth login`.
+3. Install the GitHub CLI and log in: `winget install GitHub.cli` (Mac: `brew install gh`), then `gh auth login`.
 4. Clients need one manual install of a build that contains the updater (the first release). After that, updates arrive automatically.
 
 ## Publishing a release
+`npm run release` works from any OS: it starts a GitHub Actions workflow (`.github/workflows/release.yml`) that builds and signs the installer on Windows. Commit and push to `main` first.
 ```
 npm run release -- --summary "Big files open much faster" --summary "New app icon"
 npm run release -- --summary "..." --notes "Full notes for GitHub"
 npm run release -- --summary "..." --skip-tests
+npm run release -- --summary "..." --publish
 ```
+The result is a **draft** release, which clients don't see. Download its installer from the GitHub releases page and try it on Windows, then publish it:
+```
+gh release edit v0.1.100 --repo kjanuska/MakeTools --draft=false --latest
+```
+`--publish` skips the draft and offers the update to clients as soon as the build finishes.
 
 There are two sets of notes:
 - **In the app** (`--summary`, required, one per bullet): a few short bullets about what users will see or feel, like "Big files open much faster". No technical details, no filler. The update prompt shows them, followed by a "Full release notes" link that opens the GitHub release in the browser (`tauri-plugin-opener`, allowed for `https://github.com/*` only). Apps from before 0.1.86 show the link as plain text.
 - **On GitHub** (`--notes`, optional): the full, detailed notes. Without `--notes`, they're the commit subjects since the last release tag.
 
-The script:
-1. Refuses if there are uncommitted changes, or if this version was already released.
+The script (`scripts/release.mjs`) refuses if there are uncommitted changes, if the commit isn't the latest on `origin/main`, or if this version already has a release or a draft. Then it starts the workflow, which:
+1. Checks out that commit with the full history (the version is the commit count).
 2. Runs `npm test`.
 3. Builds the signed NSIS installer.
-4. Writes `latest.json`.
-5. Creates the GitHub release `v<version>` with both files.
-6. Tags the commit locally.
+4. Writes `latest.json` and creates the GitHub release `v<version>` with both files (`scripts/publish.mjs`). GitHub creates the tag when the release is published.
 
-The files are staged in `src-tauri/target/release/upload/`. The pure parts (version, names, `latest.json`) are in `scripts/release-lib.mjs` and are tested in `scripts/release-lib.test.mjs`.
+The pure parts (version, names, `latest.json`) are in `scripts/release-lib.mjs` and are tested in `scripts/release-lib.test.mjs`.
