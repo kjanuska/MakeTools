@@ -144,3 +144,33 @@ button.link.error {
   padding-top: 6px;
   border-top: 1px solid var(--border);
 }
+
+/* Site notes: between the sticky header and the builder. */
+.site-notes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  margin-bottom: 12px;
+}
+
+.site-note {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1 1 280px;
+  max-width: 480px;
+}
+
+.site-note.site-note-empty {
+  flex: 0 0 auto;
+}
+
+.site-note label {
+  font-weight: 600;
+  font-size: 0.9em;
+}
+
+.site-note textarea {
+  resize: vertical;
+  font: inherit;
+}
