@@ -31,7 +31,7 @@ import {
 } from "./lib/shortcuts";
 import type { TableStore } from "./lib/table/store";
 import { useStoreVersion } from "./lib/table/store";
-import { guardWindowClose } from "./lib/window";
+import { appReady, guardWindowClose } from "./lib/window";
 import { AccountFileView } from "./modules/accounts/AccountFileView";
 import { AccountsOverview } from "./modules/accounts/AccountsOverview";
 import { AccountStore } from "./modules/accounts/store";
@@ -57,6 +57,7 @@ import { UpdateSettings, updateStatusText } from "./shell/UpdateSettings";
 import { useDiskCounts, useTextCounter, type FileCount } from "./shell/useFileCounts";
 import { plural, useFileMenu } from "./shell/useFileMenu";
 import { useFolders } from "./shell/useFolders";
+import { startupReady } from "./shell/startup";
 import { useUpdater } from "./shell/useUpdater";
 
 const folderOf = (id: ModuleId) => MODULES.find((m) => m.id === id)!.folder;
@@ -100,6 +101,7 @@ export default function App() {
   // The global site list: undefined while loading, null if never saved (seeded from the task files).
   const [sites, setSites] = useState<string[] | null | undefined>(undefined);
   const [tasksScanned, setTasksScanned] = useState(false);
+  const [profilesScanned, setProfilesScanned] = useState(false);
   const profileVersion = useStoreVersion(profileStore);
   useStoreVersion(taskStore);
   useStoreVersion(proxyStore);
@@ -137,11 +139,11 @@ export default function App() {
   const profileFiles = folders.profiles.files;
   const taskFiles = folders.tasks.files;
   useEffect(() => {
-    if (profileFiles) void profileStore.scan(profileFiles);
+    if (profileFiles) void profileStore.scan(profileFiles).finally(() => setProfilesScanned(true));
   }, [profileFiles, profileStore]);
   useEffect(() => {
     if (!taskFiles) return;
-    void taskStore.scan(taskFiles).then(() => setTasksScanned(true));
+    void taskStore.scan(taskFiles).finally(() => setTasksScanned(true));
   }, [taskFiles, taskStore]);
 
   // First run: the site list starts as the sites the task files already use.
@@ -238,6 +240,15 @@ export default function App() {
       .then(setRoot)
       .catch(() => setRoot(null));
   }, []);
+
+  // Once the first data is in (or there is none to load), the splash gives way to the window.
+  const ready = startupReady(root, folders, profilesScanned, tasksScanned);
+  const revealed = useRef(false);
+  useEffect(() => {
+    if (!ready || revealed.current) return;
+    revealed.current = true;
+    appReady().catch(() => {});
+  }, [ready]);
 
   useEffect(() => {
     const unlisten = guardWindowClose(() => resolveUnsaved("closing")).catch(() => null);

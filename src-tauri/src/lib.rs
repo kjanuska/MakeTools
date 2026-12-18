@@ -3,7 +3,48 @@ mod logs;
 
 use fsops::{BackupEntry, Backups, FileEntry, LogFileEntry, TextFile};
 use std::path::Path;
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
+
+const SPLASH: &str = "splashscreen";
+
+/// How long the main window may stay hidden if the page never says it's ready.
+const SPLASH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
+
+/// Shows the main window and closes the splash. Safe to call more than once.
+fn reveal_main(app: &AppHandle) {
+    if let Some(main) = app.get_webview_window("main") {
+        let _ = main.show();
+        let _ = main.set_focus();
+    }
+    if let Some(splash) = app.get_webview_window(SPLASH) {
+        let _ = splash.close();
+    }
+}
+
+/// Called by the page once its data is loaded.
+#[tauri::command]
+fn app_ready(app: AppHandle) {
+    reveal_main(&app);
+}
+
+fn open_splash(app: &AppHandle) -> tauri::Result<()> {
+    // Match the system theme so the window doesn't flash white before the page draws.
+    let dark = app
+        .get_webview_window("main")
+        .and_then(|w| w.theme().ok())
+        .is_some_and(|t| t == tauri::Theme::Dark);
+    let bg = if dark { (27, 29, 33, 255) } else { (255, 255, 255, 255) };
+    WebviewWindowBuilder::new(app, SPLASH, WebviewUrl::App("splash.html".into()))
+        .title("Make Tools")
+        .inner_size(360.0, 240.0)
+        .center()
+        .decorations(false)
+        .resizable(false)
+        .skip_taskbar(true)
+        .background_color(bg.into())
+        .build()?;
+    Ok(())
+}
 
 fn backups(app: &AppHandle) -> Result<Backups, String> {
     app.path()
@@ -145,6 +186,7 @@ pub fn run() {
         // Reopen at the size (and maximized state) the window had when it was closed.
         .plugin(
             tauri_plugin_window_state::Builder::new()
+                .with_denylist(&[SPLASH])
                 .with_state_flags(
                     tauri_plugin_window_state::StateFlags::SIZE
                         | tauri_plugin_window_state::StateFlags::MAXIMIZED,
@@ -156,9 +198,17 @@ pub fn run() {
             if let Ok(b) = backups(app.handle()) {
                 let _ = b.prune(fsops::now_ms());
             }
+            open_splash(app.handle())?;
+            // If the page never reports ready, show the app anyway.
+            let handle = app.handle().clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(SPLASH_TIMEOUT);
+                reveal_main(&handle);
+            });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            app_ready,
             list_files,
             list_logs,
             open_log,
