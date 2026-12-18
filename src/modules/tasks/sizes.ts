@@ -31,6 +31,28 @@ export function toggleSize(sizes: readonly string[], size: string): string[] {
   return at < 0 ? [...sizes, size] : [...sizes.slice(0, at), size, ...sizes.slice(at)];
 }
 
+/**
+ * Shift-click: sets every option from the anchor to the clicked size (either
+ * direction, inclusive) to the clicked size's new state. Sizes already in that
+ * state stay as they are. Without a usable anchor it's a plain toggle.
+ */
+export function toggleSizeRange(
+  sizes: readonly string[],
+  options: readonly string[],
+  anchor: string | null,
+  size: string,
+): string[] {
+  const a = anchor === null ? -1 : options.indexOf(anchor);
+  const b = options.indexOf(size);
+  if (a < 0 || b < 0) return toggleSize(sizes, size);
+  const want = !sizes.includes(size);
+  let out = [...sizes];
+  for (const s of options.slice(Math.min(a, b), Math.max(a, b) + 1)) {
+    if (out.includes(s) !== want) out = toggleSize(out, s);
+  }
+  return out;
+}
+
 /** The common sizes plus any others already picked (e.g. 13.5 from a file), smallest first. */
 export function sizeOptions(picked: readonly string[]): string[] {
   return [...new Set([...COMMON_SIZES, ...picked])].sort((a, b) => Number(a) - Number(b));

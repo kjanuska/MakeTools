@@ -325,6 +325,29 @@ describe("task builder: field editors", () => {
     expect(disk.get(`${ROOT}\\task\\b.csv`)).toBe(taskFile([task({ name: "1", size: "4&8.5&9" })]));
   });
 
+  it("size: shift-click ticks or unticks a range from the last click, once", async () => {
+    const { disk, saves } = backend({ "b.csv": taskFile([task({ name: "1", size: "9" })]) });
+    await openFile("b.csv");
+    fireEvent.click(screen.getByLabelText(SIZE));
+    const box = (name: string) => sizeMenu().getByRole("checkbox", { name });
+    tick("5");
+    fireEvent.click(box("7"), { shiftKey: true });
+    expect(shown()).toBe("5, 5.5, 6, 6.5, 7, 9");
+    // Unticking from the anchor, high to low.
+    fireEvent.click(box("6"));
+    fireEvent.click(box("5"), { shiftKey: true });
+    expect(shown()).toBe("6.5, 7, 9");
+    // Closing forgets the anchor: shift-click is then a plain click.
+    fireEvent.mouseDown(document.body);
+    fireEvent.click(screen.getByLabelText(SIZE));
+    fireEvent.click(box("12"), { shiftKey: true });
+    expect(shown()).toBe("6.5, 7, 9, 12");
+    fireEvent.mouseDown(document.body);
+    fireEvent.click(btn("Save"));
+    await waitFor(() => expect(saves()).toHaveLength(1));
+    expect(disk.get(`${ROOT}\\task\\b.csv`)).toBe(taskFile([task({ name: "1", size: "6.5&7&9&12" })]));
+  });
+
   it("size: Custom is free text, and stays a text box while a list of sizes is typed", async () => {
     const { disk, saves } = backend({ "b.csv": taskFile([task({ name: "1", size: "9&10" })]) });
     await openFile("b.csv");

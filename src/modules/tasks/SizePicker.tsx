@@ -2,7 +2,7 @@
 // "Custom" at the bottom for anything else as free text (S&M, whole, …).
 // Nothing ticked or typed means "random".
 import { useEffect, useRef, useState } from "react";
-import { DEFAULT_SIZE, joinSizes, sizeOptions, splitSizes, toggleSize } from "./sizes";
+import { DEFAULT_SIZE, joinSizes, sizeOptions, splitSizes, toggleSizeRange } from "./sizes";
 
 interface Props {
   /** The value as in the file, e.g. "9&9.5&10". */
@@ -18,12 +18,18 @@ export function SizePicker({ value, label, onChange }: Props) {
   const toggleRef = useRef<HTMLButtonElement>(null);
   /** The custom box was emptied: it stays empty while the value is "random". */
   const [blank, setBlank] = useState(false);
+  /** The last size clicked, where a shift-click's range starts; reset when the menu closes. */
+  const anchorRef = useRef<string | null>(null);
+  const shiftRef = useRef(false);
   const sizes = value === DEFAULT_SIZE ? [] : splitSizes(value);
   // A value that isn't a list of sizes can only be shown as text.
   const custom = customPicked || sizes === null;
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      anchorRef.current = null;
+      return;
+    }
     const close = (e: MouseEvent) => {
       if (!boxRef.current?.contains(e.target as Node)) setOpen(false);
     };
@@ -33,7 +39,11 @@ export function SizePicker({ value, label, onChange }: Props) {
 
   const toggle = (size: string) => {
     setCustomPicked(false);
-    onChange(joinSizes(toggleSize(sizes ?? [], size)) || DEFAULT_SIZE);
+    const anchor = shiftRef.current ? anchorRef.current : null;
+    shiftRef.current = false;
+    anchorRef.current = size;
+    const next = toggleSizeRange(sizes ?? [], sizeOptions(sizes ?? []), anchor, size);
+    onChange(joinSizes(next) || DEFAULT_SIZE);
   };
   const toggleCustom = () => {
     if (custom) {
@@ -98,8 +108,23 @@ export function SizePicker({ value, label, onChange }: Props) {
         <div className="parts-editor size-menu" role="dialog" aria-label={`Edit ${label}`}>
           <div className="size-options">
             {sizeOptions(sizes ?? []).map((s) => (
-              <label key={s}>
-                <input type="checkbox" checked={sizes?.includes(s) ?? false} onChange={() => toggle(s)} /> {s}
+              <label
+                key={s}
+                // Shift-click would otherwise select the text between the two clicks.
+                onMouseDown={(e) => {
+                  if (e.shiftKey) e.preventDefault();
+                }}
+              >
+                <input
+                  type="checkbox"
+                  checked={sizes?.includes(s) ?? false}
+                  // The click (from the box or its label) comes before onChange.
+                  onClick={(e) => {
+                    shiftRef.current = e.shiftKey;
+                  }}
+                  onChange={() => toggle(s)}
+                />{" "}
+                {s}
               </label>
             ))}
           </div>
