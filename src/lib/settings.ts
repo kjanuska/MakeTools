@@ -35,6 +35,18 @@ export async function setSites(sites: readonly string[]): Promise<void> {
   await store.save();
 }
 
+const SITE_NOTES = "siteNotes";
+
+/** Free-text notes per site (global, shared by every task file that uses the site). */
+export async function getSiteNotes(): Promise<Record<string, string>> {
+  return (await store.get<Record<string, string>>(SITE_NOTES)) ?? {};
+}
+
+export async function setSiteNotes(notes: Readonly<Record<string, string>>): Promise<void> {
+  await store.set(SITE_NOTES, { ...notes });
+  await store.save();
+}
+
 const LOGS_PATH = "logsPath";
 
 /** The make-engine `.jp` folder whose run folders hold the logs, or null if never chosen. */

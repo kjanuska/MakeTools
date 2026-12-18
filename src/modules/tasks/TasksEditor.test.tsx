@@ -3,7 +3,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import App from "../../App";
 import { confirmAction } from "../../lib/dialogs";
-import { getMakebotPath, getSites, setSites } from "../../lib/settings";
+import { getMakebotPath, getSiteNotes, getSites, setSiteNotes, setSites } from "../../lib/settings";
 import { guardWindowClose } from "../../lib/window";
 import { backend, H, ROOT, task, taskFile } from "./testing";
 
@@ -13,6 +13,8 @@ vi.mock("../../lib/settings", () => ({
   getShortcutOverrides: vi.fn(async () => ({})),
   setShortcutOverrides: vi.fn(async () => {}),
   getSites: vi.fn(),
+  getSiteNotes: vi.fn(async () => ({})),
+  setSiteNotes: vi.fn(async () => {}),
   setSites: vi.fn(async () => {}),
   getLogsPath: vi.fn(async () => null),
   setLogsPath: vi.fn(async () => {}),
@@ -303,6 +305,20 @@ describe("sites", () => {
     expect(disk.get(`${ROOT}\\task\\a.csv`)).toBe(taskFile([task({ site: "eu.kith.com" }), task({ site: "shop.topps.com" })]));
     expect(disk.get(`${ROOT}\\task\\b.csv`)).toBe(taskFile([task({ site: "eu.kith.com" })]));
     expect(setSites).toHaveBeenLastCalledWith(["eu.kith.com", "shop.topps.com"]);
+  });
+
+  it("renaming a site moves its note, without replacing a note already under the new name", async () => {
+    vi.mocked(getSiteNotes).mockResolvedValue({ "kith.com": "Late drops", "shop.topps.com": "Keep me" });
+    backend({ "a.csv": taskFile([task()]) });
+    await openTasks();
+    fireEvent.click(btn("Settings"));
+    const sites = screen.getByRole("region", { name: "Sites" });
+    fireEvent.click(within(sites).getByRole("button", { name: "Rename kith.com" }));
+    fireEvent.change(within(sites).getByLabelText("New name for kith.com"), { target: { value: "eu.kith.com" } });
+    fireEvent.click(within(sites).getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(setSiteNotes).toHaveBeenLastCalledWith({ "eu.kith.com": "Late drops", "shop.topps.com": "Keep me" }),
+    );
   });
 
   it("a file with other unsaved changes gets the rename added to them, not saved", async () => {
