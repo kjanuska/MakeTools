@@ -28,6 +28,8 @@ const ROLLOVER_MS: i64 = DAY_MS / 2;
 /// Lines that come before any parseable line.
 pub const PREAMBLE_ID: &str = "(start of file)";
 const READ_BUF: usize = 1 << 22;
+/// A line with no site (program lines).
+const NO_SITE: u32 = u32::MAX;
 
 #[derive(Debug, Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Hash)]
 #[serde(rename_all = "lowercase")]
@@ -49,7 +51,7 @@ struct Entry {
     sorted: bool,
 }
 
-/// One log, read once. About 28 bytes per line.
+/// One log, read once. About 32 bytes per line.
 #[derive(Debug)]
 pub struct LogIndex {
     size: u64,
@@ -64,6 +66,11 @@ pub struct LogIndex {
     line_ms: Vec<i64>,
     /// Each line's entry.
     line_entry: Vec<u32>,
+    /// Each line's site (an index into `sites`), or NO_SITE. A line that doesn't match the
+    /// format has the site of the line before it.
+    line_site: Vec<u32>,
+    /// Every site in the log, in order of first appearance.
+    sites: Vec<String>,
     base: i64,
     entries: Vec<Entry>,
 }
@@ -121,6 +128,15 @@ pub struct LogLine {
 pub struct EntryMatches {
     pub id: String,
     pub kind: EntryKind,
+    pub count: u32,
+    /// The same count split by site (tasks only).
+    pub sites: Vec<SiteMatches>,
+}
+
+#[derive(Debug, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct SiteMatches {
+    pub site: String,
     pub count: u32,
 }
 
@@ -237,6 +253,8 @@ impl LogIndex {
             line_len: Vec::new(),
             line_ms: Vec::new(),
             line_entry: Vec::new(),
+            line_site: Vec::new(),
+            sites: Vec::new(),
             base,
             entries: Vec::new(),
         };
@@ -246,7 +264,8 @@ impl LogIndex {
         let mut first = true;
         let mut day: i64 = 0;
         let mut prev_tod: i64 = -1;
-        let mut prev: Option<(u32, i64)> = None; // entry, ms after base
+        let mut site_ids: HashMap<Vec<u8>, u32> = HashMap::new();
+        let mut prev: Option<(u32, i64, u32)> = None; // entry, ms after base, site
         loop {
             buf.clear();
             let n = reader.read_until(b'\n', &mut buf)?;
@@ -273,31 +292,40 @@ impl LogIndex {
             if line.is_empty() {
                 continue;
             }
-            let (entry, ms) = match parse_line(line) {
+            let (entry, ms, site_id) = match parse_line(line) {
                 Some(p) => {
                     if prev_tod >= 0 && p.tod < prev_tod - ROLLOVER_MS {
                         day += 1;
                     }
                     prev_tod = p.tod;
                     let ms = day * DAY_MS + p.tod;
-                    let entry = match task_source(p.source) {
+                    let (entry, site_id) = match task_source(p.source) {
                         Some((site, id)) => {
                             let e = idx.entry_for(&mut by_key, EntryKind::Task, id);
-                            let site = text(site);
-                            let sites = &mut idx.entries[e as usize].sites;
-                            if !sites.contains(&site) {
-                                sites.push(site);
+                            let sid = match site_ids.get(site) {
+                                Some(&s) => s,
+                                None => {
+                                    let s = idx.sites.len() as u32;
+                                    idx.sites.push(text(site));
+                                    site_ids.insert(site.to_vec(), s);
+                                    s
+                                }
+                            };
+                            let name = &idx.sites[sid as usize];
+                            if !idx.entries[e as usize].sites.contains(name) {
+                                let name = name.clone();
+                                idx.entries[e as usize].sites.push(name);
                             }
-                            e
+                            (e, sid)
                         }
-                        None => idx.entry_for(&mut by_key, EntryKind::Program, p.source),
+                        None => (idx.entry_for(&mut by_key, EntryKind::Program, p.source), NO_SITE),
                     };
-                    prev = Some((entry, ms));
-                    (entry, ms)
+                    prev = Some((entry, ms, site_id));
+                    (entry, ms, site_id)
                 }
                 None => match prev {
                     Some(p) => p,
-                    None => (idx.entry_for(&mut by_key, EntryKind::Program, PREAMBLE_ID.as_bytes()), 0),
+                    None => (idx.entry_for(&mut by_key, EntryKind::Program, PREAMBLE_ID.as_bytes()), 0, NO_SITE),
                 },
             };
             let i = idx.line_start.len() as u32;
@@ -305,6 +333,7 @@ impl LogIndex {
             idx.line_len.push(line.len().min(u32::MAX as usize) as u32);
             idx.line_ms.push(ms);
             idx.line_entry.push(entry);
+            idx.line_site.push(site_id);
             let e = &mut idx.entries[entry as usize];
             if let Some(&last) = e.lines.last() {
                 if idx.line_ms[last as usize] > ms {
@@ -319,6 +348,7 @@ impl LogIndex {
         idx.line_len.shrink_to_fit();
         idx.line_ms.shrink_to_fit();
         idx.line_entry.shrink_to_fit();
+        idx.line_site.shrink_to_fit();
         for e in &mut idx.entries {
             e.lines.shrink_to_fit();
         }
@@ -414,13 +444,33 @@ impl LogIndex {
         Ok(out)
     }
 
-    /// An entry's lines oldest first, only those matching `query` if given.
-    fn entry_lines<R: Read + Seek>(&self, file: &mut R, kind: EntryKind, id: &str, query: Option<&Regex>) -> io::Result<(Vec<u32>, Vec<Vec<u8>>)> {
+    /// An entry's lines oldest first, only those of `site` if given (none if the
+    /// site isn't in the log or the entry is a program source).
+    fn site_lines(&self, e: &Entry, site: Option<&str>) -> Vec<u32> {
+        match site {
+            None => e.lines.clone(),
+            Some(name) => match self.sites.iter().position(|s| s == name) {
+                Some(s) => e.lines.iter().copied().filter(|&l| self.line_site[l as usize] == s as u32).collect(),
+                None => Vec::new(),
+            },
+        }
+    }
+
+    /// An entry's lines oldest first, only those of `site` and matching `query` if given.
+    fn entry_lines<R: Read + Seek>(
+        &self,
+        file: &mut R,
+        kind: EntryKind,
+        id: &str,
+        site: Option<&str>,
+        query: Option<&Regex>,
+    ) -> io::Result<(Vec<u32>, Vec<Vec<u8>>)> {
         let e = self.find(kind, id)?;
-        let bytes = self.read_lines(file, &e.lines)?;
+        let lines = self.site_lines(e, site);
+        let bytes = self.read_lines(file, &lines)?;
         Ok(match query {
-            None => (e.lines.clone(), bytes),
-            Some(re) => e.lines.iter().zip(bytes).filter(|(_, b)| re.is_match(b)).map(|(&l, b)| (l, b)).unzip(),
+            None => (lines, bytes),
+            Some(re) => lines.into_iter().zip(bytes).filter(|(_, b)| re.is_match(b)).unzip(),
         })
     }
 
@@ -433,8 +483,8 @@ impl LogIndex {
     }
 
     /// An entry's lines oldest first, with back-to-back repeats (same level and message) as one group.
-    pub fn timeline<R: Read + Seek>(&self, file: &mut R, kind: EntryKind, id: &str, query: Option<&Regex>) -> io::Result<Vec<LineGroup>> {
-        let (lines, bytes) = self.entry_lines(file, kind, id, query)?;
+    pub fn timeline<R: Read + Seek>(&self, file: &mut R, kind: EntryKind, id: &str, site: Option<&str>, query: Option<&Regex>) -> io::Result<Vec<LineGroup>> {
+        let (lines, bytes) = self.entry_lines(file, kind, id, site, query)?;
         let mut groups: Vec<LineGroup> = Vec::new();
         for (k, (&l, b)) in lines.iter().zip(&bytes).enumerate() {
             let line = self.line(l, b);
@@ -458,12 +508,12 @@ impl LogIndex {
     }
 
     /// Lines `start..start + count` of an entry's (filtered) lines, oldest first: an expanded group.
-    pub fn lines<R: Read + Seek>(&self, file: &mut R, kind: EntryKind, id: &str, query: Option<&Regex>, start: u32, count: u32) -> io::Result<Vec<LogLine>> {
+    pub fn lines<R: Read + Seek>(&self, file: &mut R, kind: EntryKind, id: &str, site: Option<&str>, query: Option<&Regex>, start: u32, count: u32) -> io::Result<Vec<LogLine>> {
         let e = self.find(kind, id)?;
         let picked: Vec<u32> = match query {
-            None => e.lines.iter().skip(start as usize).take(count as usize).copied().collect(),
+            None => self.site_lines(e, site).into_iter().skip(start as usize).take(count as usize).collect(),
             Some(_) => {
-                let (lines, _) = self.entry_lines(file, kind, id, query)?;
+                let (lines, _) = self.entry_lines(file, kind, id, site, query)?;
                 lines.into_iter().skip(start as usize).take(count as usize).collect()
             }
         };
@@ -486,12 +536,12 @@ impl LogIndex {
         let chunks = self.chunks(SEARCH_CHUNK);
         let next = AtomicU64::new(0);
         let threads = std::thread::available_parallelism().map_or(1, |n| n.get()).clamp(1, SEARCH_THREADS).min(chunks.len().max(1));
-        let results: Vec<io::Result<(Vec<u32>, u64)>> = std::thread::scope(|scope| {
+        let results: Vec<io::Result<(Counts, u64)>> = std::thread::scope(|scope| {
             let workers: Vec<_> = (0..threads)
                 .map(|_| {
-                    scope.spawn(|| -> io::Result<(Vec<u32>, u64)> {
+                    scope.spawn(|| -> io::Result<(Counts, u64)> {
                         let mut file = open()?;
-                        let mut counts = vec![0u32; self.entries.len()];
+                        let mut counts = Counts::new(self.entries.len());
                         let mut total = 0u64;
                         let mut buf = Vec::new();
                         loop {
@@ -508,22 +558,34 @@ impl LogIndex {
                 .collect();
             workers.into_iter().map(|w| w.join().expect("search thread panicked")).collect()
         });
-        let mut counts = vec![0u32; self.entries.len()];
+        let mut counts = Counts::new(self.entries.len());
         let mut total = 0u64;
         for r in results {
             let (c, t) = r?;
-            for (sum, n) in counts.iter_mut().zip(c) {
+            for (sum, n) in counts.entries.iter_mut().zip(c.entries) {
                 *sum += n;
             }
+            for (k, n) in c.by_site {
+                *counts.by_site.entry(k).or_insert(0) += n;
+            }
             total += t;
+        }
+        let mut per_entry: Vec<Vec<(u32, u32)>> = vec![Vec::new(); self.entries.len()];
+        for ((e, s), n) in counts.by_site {
+            per_entry[e as usize].push((s, n));
         }
         Ok(SearchResult {
             matches: self
                 .entries
                 .iter()
-                .zip(counts)
-                .filter(|(_, c)| *c > 0)
-                .map(|(e, count)| EntryMatches { id: e.id.clone(), kind: e.kind, count })
+                .zip(counts.entries)
+                .zip(per_entry)
+                .filter(|((_, c), _)| *c > 0)
+                .map(|((e, count), mut sites)| {
+                    sites.sort_unstable();
+                    let sites = sites.into_iter().map(|(s, count)| SiteMatches { site: self.sites[s as usize].clone(), count }).collect();
+                    EntryMatches { id: e.id.clone(), kind: e.kind, count, sites }
+                })
                 .collect(),
             line_count: total,
         })
@@ -552,7 +614,7 @@ impl LogIndex {
         first: usize,
         end: usize,
         re: &Regex,
-        counts: &mut [u32],
+        counts: &mut Counts,
     ) -> io::Result<u64> {
         let from = self.line_start[first];
         let to = self.line_start[end - 1] + self.line_len[end - 1] as u64;
@@ -573,12 +635,27 @@ impl LogIndex {
                 pos = m.start() + 1;
                 continue;
             }
-            counts[self.line_entry[l] as usize] += 1;
+            counts.entries[self.line_entry[l] as usize] += 1;
+            if self.line_site[l] != NO_SITE {
+                *counts.by_site.entry((self.line_entry[l], self.line_site[l])).or_insert(0) += 1;
+            }
             total += 1;
             // A line counts once: go on from the next line.
             pos = (line_end - from) as usize;
         }
         Ok(total)
+    }
+}
+
+/// Matching lines per entry, and per (entry, site).
+struct Counts {
+    entries: Vec<u32>,
+    by_site: HashMap<(u32, u32), u32>,
+}
+
+impl Counts {
+    fn new(entries: usize) -> Counts {
+        Counts { entries: vec![0; entries], by_site: HashMap::new() }
     }
 }
 

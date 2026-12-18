@@ -90,21 +90,28 @@ export function openLog(path: string): Promise<LogSummary> {
   return invoke("open_log", { path });
 }
 
-/** An entry's lines oldest first, back-to-back repeats as one group; only lines containing `query` if given. */
-export function logTimeline(path: string, kind: LogEntry["kind"], id: string, query: string | null): Promise<LineGroup[]> {
-  return invoke("log_timeline", { path, kind, id, query });
+/** An entry's lines oldest first, back-to-back repeats as one group; only those of `site` and containing `query` if given. */
+export function logTimeline(
+  path: string,
+  kind: LogEntry["kind"],
+  id: string,
+  site: string | null,
+  query: string | null,
+): Promise<LineGroup[]> {
+  return invoke("log_timeline", { path, kind, id, site, query });
 }
 
-/** Lines `start..start + count` of an entry's (matching) lines, oldest first: an expanded group. */
+/** Lines `start..start + count` of an entry's (site's, matching) lines, oldest first: an expanded group. Same `site` as the timeline. */
 export function logLines(
   path: string,
   kind: LogEntry["kind"],
   id: string,
+  site: string | null,
   query: string | null,
   start: number,
   count: number,
 ): Promise<LogLine[]> {
-  return invoke("log_lines", { path, kind, id, query, start, count });
+  return invoke("log_lines", { path, kind, id, site, query, start, count });
 }
 
 /** Which entries have lines containing `query`. A newer search makes this one fail with "search cancelled". */

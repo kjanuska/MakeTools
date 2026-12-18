@@ -30,11 +30,11 @@ fn entry<'a>(s: &'a LogSummary, id: &str) -> &'a EntrySummary {
 fn timeline(text: &str, name: &str, kind: EntryKind, id: &str, query: Option<&str>) -> Vec<LineGroup> {
     let idx = index(text, name);
     let re = query.and_then(matcher);
-    idx.timeline(&mut Cursor::new(text.as_bytes()), kind, id, re.as_ref()).unwrap()
+    idx.timeline(&mut Cursor::new(text.as_bytes()), kind, id, None, re.as_ref()).unwrap()
 }
 fn all_lines(text: &str, name: &str, kind: EntryKind, id: &str) -> Vec<LogLine> {
     let idx = index(text, name);
-    idx.lines(&mut Cursor::new(text.as_bytes()), kind, id, None, 0, u32::MAX).unwrap()
+    idx.lines(&mut Cursor::new(text.as_bytes()), kind, id, None, None, 0, u32::MAX).unwrap()
 }
 /// (ms, level, message, continuation) of each line of an entry, oldest first.
 fn lines_of(text: &str, kind: EntryKind, id: &str) -> Vec<(i64, String, String, bool)> {
@@ -316,8 +316,8 @@ fn reads_lines_from_the_file_exactly() {
 fn unknown_entries_are_an_error() {
     let text = crlf(&[task("10:00:00.000", "TASK-0001", "a")]);
     let idx = index(&text, NAME);
-    assert!(idx.timeline(&mut Cursor::new(text.as_bytes()), EntryKind::Task, "TASK-9", None).is_err());
-    assert!(idx.timeline(&mut Cursor::new(text.as_bytes()), EntryKind::Program, "TASK-0001", None).is_err());
+    assert!(idx.timeline(&mut Cursor::new(text.as_bytes()), EntryKind::Task, "TASK-9", None, None).is_err());
+    assert!(idx.timeline(&mut Cursor::new(text.as_bytes()), EntryKind::Program, "TASK-0001", None, None).is_err());
 }
 
 // ---- timeline ----
@@ -351,7 +351,7 @@ fn timeline_is_oldest_first_with_back_to_back_repeats_as_one_group() {
     );
     // Expanding the ×3 group gives its lines.
     let idx = index(&text, NAME);
-    let l = idx.lines(&mut Cursor::new(text.as_bytes()), EntryKind::Task, "TASK-0001", None, 1, 3).unwrap();
+    let l = idx.lines(&mut Cursor::new(text.as_bytes()), EntryKind::Task, "TASK-0001", None, None, 1, 3).unwrap();
     assert_eq!(l.iter().map(|l| l.ms).collect::<Vec<_>>(), [s(2), s(3), s(4)]);
 }
 
@@ -379,7 +379,7 @@ fn timeline_with_a_search_has_only_matching_lines() {
     assert_eq!(g.iter().map(|g| (g.message.as_str(), g.start)).collect::<Vec<_>>(), [("solving checkout h-captcha [1]", 0), ("Solving H-Captcha again", 1)]);
     let idx = index(&text, NAME);
     let re = matcher("h-captcha").unwrap();
-    let l = idx.lines(&mut Cursor::new(text.as_bytes()), EntryKind::Task, "TASK-0001", Some(&re), 1, 1).unwrap();
+    let l = idx.lines(&mut Cursor::new(text.as_bytes()), EntryKind::Task, "TASK-0001", None, Some(&re), 1, 1).unwrap();
     assert_eq!(l[0].message, "Solving H-Captcha again");
 }
 
@@ -400,7 +400,7 @@ fn search_finds_plain_text_case_insensitively_anywhere_in_a_line() {
     ]);
     let r = search(&text, "h-captcha");
     assert_eq!(r.line_count, 2);
-    assert_eq!(r.matches, [EntryMatches { id: "TASK-0001".into(), kind: EntryKind::Task, count: 2 }]);
+    assert_eq!(r.matches, [EntryMatches { id: "TASK-0001".into(), kind: EntryKind::Task, count: 2, sites: vec![SiteMatches { site: "us-supreme-com".into(), count: 2 }] }]);
     assert_eq!(search(&text, "task-0002").matches[0].id, "TASK-0002");
     assert_eq!(search(&text, "[ERROR]").matches[0].id, "CsvUtil");
     assert_eq!(search(&text, "10:00:0").line_count, 4);
@@ -428,7 +428,7 @@ fn search_reads_across_chunks() {
     let text = crlf(&lines);
     assert!(text.len() > 8 << 20);
     let r = search(&text, "NEEDLE");
-    assert_eq!(r.matches, [EntryMatches { id: "TASK-0002".into(), kind: EntryKind::Task, count: 1 }]);
+    assert_eq!(r.matches, [EntryMatches { id: "TASK-0002".into(), kind: EntryKind::Task, count: 1, sites: vec![SiteMatches { site: "us-supreme-com".into(), count: 1 }] }]);
     assert_eq!(search(&text, "yyy").line_count, 9000);
 }
 
@@ -497,7 +497,7 @@ fn reading_never_writes() {
     let cache = LogCache::default();
     let idx = cache.index(&path.to_string_lossy()).unwrap();
     let mut f = File::open(&path).unwrap();
-    idx.timeline(&mut f, EntryKind::Task, "TASK-0001", None).unwrap();
+    idx.timeline(&mut f, EntryKind::Task, "TASK-0001", None, None).unwrap();
     idx.search(|| File::open(&path), &matcher("a").unwrap(), &|| false).unwrap();
     assert_eq!(std::fs::read(&path).unwrap(), bytes.as_bytes());
     assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
@@ -547,7 +547,7 @@ fn example_logs_index_every_line_once() {
         // Every line read back by offset is the file's line, and none is a continuation in the samples.
         let mut f = File::open(&path).unwrap();
         for e in &idx.entries {
-            let g = idx.timeline(&mut f, e.kind, &e.id, None).unwrap();
+            let g = idx.timeline(&mut f, e.kind, &e.id, None, None).unwrap();
             assert_eq!(g.iter().map(|g| g.count).sum::<u32>() as usize, e.lines.len());
             assert!(g.iter().all(|g| !g.continuation), "{name} {}", e.id);
         }
@@ -576,7 +576,7 @@ fn big_log() {
     let mut f = File::open(&path).unwrap();
     let biggest = idx.entries.iter().max_by_key(|e| e.lines.len()).unwrap();
     let t1 = std::time::Instant::now();
-    let g = idx.timeline(&mut f, biggest.kind, &biggest.id, None).unwrap();
+    let g = idx.timeline(&mut f, biggest.kind, &biggest.id, None, None).unwrap();
     let timeline = t1.elapsed();
     let t2 = std::time::Instant::now();
     let r = idx.search(|| File::open(&path), &matcher("cloudflare").unwrap(), &|| false).unwrap();
@@ -604,8 +604,8 @@ fn dump_examples() {
         let idx = LogIndex::open(&path).unwrap();
         let mut f = File::open(&path).unwrap();
         let s = idx.summary();
-        let timelines: Vec<_> = s.entries.iter().map(|e| idx.timeline(&mut f, e.kind, &e.id, None).unwrap()).collect();
-        let lines: Vec<_> = s.entries.iter().map(|e| idx.lines(&mut f, e.kind, &e.id, None, 0, u32::MAX).unwrap()).collect();
+        let timelines: Vec<_> = s.entries.iter().map(|e| idx.timeline(&mut f, e.kind, &e.id, None, None).unwrap()).collect();
+        let lines: Vec<_> = s.entries.iter().map(|e| idx.lines(&mut f, e.kind, &e.id, None, None, 0, u32::MAX).unwrap()).collect();
         let json = serde_json::json!({ "summary": s, "timelines": timelines, "lines": lines });
         std::fs::write(dir.join(format!("{}.json", path.file_name().unwrap().to_string_lossy())), json.to_string()).unwrap();
     }
@@ -670,4 +670,83 @@ fn search_counts_the_same_as_checking_each_line() {
         assert_eq!(got, want, "{q}");
         assert_eq!(r.line_count, want.iter().map(|&n| n as u64).sum::<u64>(), "{q}");
     }
+}
+
+// ---- one site of a task ID ----
+
+/// TASK-0001 on two sites (a and b), with a stack trace after a line of each.
+fn two_sites() -> String {
+    crlf(&[
+        task_at("10:00:01.000", "TASK-0001", "cart", "INFO", "a"),
+        "  at trace-of-a".to_string(),
+        task_at("10:00:02.000", "TASK-0001", "cart", "INFO", "b"),
+        "  at trace-of-b".to_string(),
+        task_at("10:00:03.000", "TASK-0001", "pay", "INFO", "a"),
+        task_at("10:00:04.000", "TASK-0001", "pay", "INFO", "a"),
+        task_at("10:00:05.000", "TASK-0002", "only b", "INFO", "b"),
+        prog("10:00:06.000", "CsvUtil", "pay"),
+    ])
+}
+
+fn site_lines(text: &str, site: &str) -> Vec<String> {
+    let idx = index(text, NAME);
+    let l = idx.lines(&mut Cursor::new(text.as_bytes()), EntryKind::Task, "TASK-0001", Some(site), None, 0, u32::MAX).unwrap();
+    l.into_iter().map(|l| l.message).collect()
+}
+
+#[test]
+fn a_site_limits_the_timeline_and_the_expanded_lines() {
+    let text = two_sites();
+    let idx = index(&text, NAME);
+    let t = |site| idx.timeline(&mut Cursor::new(text.as_bytes()), EntryKind::Task, "TASK-0001", site, None).unwrap();
+    // All: 6 lines, in time order.
+    assert_eq!(t(None).iter().map(|g| g.count).sum::<u32>(), 6);
+    // Site a: cart, its trace, then the ×2 "pay"; starts count within the site's lines.
+    let a = t(Some("a"));
+    assert_eq!(a.iter().map(|g| (g.message.as_str(), g.start, g.count)).collect::<Vec<_>>(), [("cart", 0, 1), ("  at trace-of-a", 1, 1), ("pay", 2, 2)]);
+    assert_eq!(site_lines(&text, "a"), ["cart", "  at trace-of-a", "pay", "pay"]);
+    let l = idx.lines(&mut Cursor::new(text.as_bytes()), EntryKind::Task, "TASK-0001", Some("a"), None, 2, 2).unwrap();
+    assert_eq!(l.iter().map(|l| l.ms).collect::<Vec<_>>(), [at(10, 0, 3, 0), at(10, 0, 4, 0)]);
+    // Site b: its own cart and its own trace (an unformatted line goes with the line before it).
+    assert_eq!(site_lines(&text, "b"), ["cart", "  at trace-of-b"]);
+    // A site the task never used, or one that isn't in the log: no lines.
+    assert!(t(Some("c")).is_empty());
+    // Program entries have no site.
+    assert!(idx.timeline(&mut Cursor::new(text.as_bytes()), EntryKind::Program, "CsvUtil", Some("a"), None).unwrap().is_empty());
+}
+
+#[test]
+fn a_site_and_a_search_together() {
+    let text = two_sites();
+    let idx = index(&text, NAME);
+    let re = matcher("pay").unwrap();
+    let g = idx.timeline(&mut Cursor::new(text.as_bytes()), EntryKind::Task, "TASK-0001", Some("b"), Some(&re)).unwrap();
+    assert!(g.is_empty());
+    let g = idx.timeline(&mut Cursor::new(text.as_bytes()), EntryKind::Task, "TASK-0001", Some("a"), Some(&re)).unwrap();
+    assert_eq!(g.iter().map(|g| g.count).collect::<Vec<_>>(), [2]);
+}
+
+#[test]
+fn search_counts_are_split_by_site() {
+    let text = two_sites();
+    let r = search(&text, "cart");
+    // The traces don't contain "cart".
+    assert_eq!(
+        r.matches,
+        [EntryMatches {
+            id: "TASK-0001".into(),
+            kind: EntryKind::Task,
+            count: 2,
+            sites: vec![SiteMatches { site: "a".into(), count: 1 }, SiteMatches { site: "b".into(), count: 1 }],
+        }]
+    );
+    // A match in an unformatted line counts for the site of the line it's attached to.
+    let r = search(&text, "trace-of-b");
+    assert_eq!(r.matches[0].sites, [SiteMatches { site: "b".into(), count: 1 }]);
+    // Program lines have no site split.
+    let r = search(&text, "pay");
+    let p = r.matches.iter().find(|m| m.id == "CsvUtil").unwrap();
+    assert_eq!((p.count, p.sites.len()), (1, 0));
+    let t = r.matches.iter().find(|m| m.id == "TASK-0001").unwrap();
+    assert_eq!((t.count, t.sites.iter().map(|s| (s.site.as_str(), s.count)).collect::<Vec<_>>()), (2, vec![("a", 2)]));
 }
