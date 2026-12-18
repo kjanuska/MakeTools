@@ -1,5 +1,6 @@
 // The Logs tab: make-engine's run logs, newest first; in a log, its tasks in
-// number order (program sources on request), each with its lines oldest first. Read-only.
+// number order (program sources on request), each with its lines oldest first.
+// A site tab above the list limits it, its lines and the search counts to one site. Read-only.
 import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { LoadingNote, LoadingPanel, useFileLoad } from "../../components/LoadingPanel";
 import { VirtualBody } from "../../components/table/VirtualBody";
@@ -191,28 +192,60 @@ function useLogSearch(path: string, query: string) {
   return { applied, searching: !settled && error === null, error };
 }
 
+/** Every site in the log, whatever the search: the tabs don't change while typing. */
+function logSites(log: LogSummary): string[] {
+  const sites = new Set<string>();
+  for (const e of log.entries) if (e.kind === "task") for (const s of e.sites) sites.add(s);
+  return [...sites].sort((a, b) => a.localeCompare(b, "en", { numeric: true }) || (a < b ? -1 : a > b ? 1 : 0));
+}
+
+function SiteTabs({ sites, site, onSelect }: { sites: readonly string[]; site: string | null; onSelect: (s: string | null) => void }) {
+  return (
+    <div className="view-tabs site-tabs" role="tablist" aria-label="Sites">
+      {[null, ...sites].map((s) => (
+        <button key={s ?? "\0all"} role="tab" aria-selected={s === site} title={s ?? undefined} onClick={() => onSelect(s)}>
+          {s ?? "All"}
+        </button>
+      ))}
+    </div>
+  );
+}
+
 function LogBody({ path, log, query }: { path: string; log: LogSummary; query: string }) {
   const search = useLogSearch(path, query);
   const applied = search.applied;
   const re = useMemo(() => (applied ? searchMatcher(applied.query) : null), [applied]);
-  const counts = useMemo(
-    () => (applied ? new Map(applied.result.matches.map((m) => [entryKey(m), m.count])) : null),
-    [applied],
-  );
-  // Program entries (CsvUtil, Webhook, …) are hidden until asked for.
+  // null is "All". Sites only come from this log, and the view is keyed by log, so it starts on All.
+  const [site, setSite] = useState<string | null>(null);
+  const sites = useMemo(() => logSites(log), [log]);
+  // Matching lines per entry: within the selected site, if any (entries with none are left out).
+  const counts = useMemo(() => {
+    if (!applied) return null;
+    const out = new Map<string, number>();
+    for (const m of applied.result.matches) {
+      const n = site === null ? m.count : (m.sites.find((s) => s.site === site)?.count ?? 0);
+      if (n > 0) out.set(entryKey(m), n);
+    }
+    return out;
+  }, [applied, site]);
+  // Program entries (CsvUtil, Webhook, …) are hidden until asked for, and have no site: they're only under All.
   const [showProgram, setShowProgram] = useState(false);
-  const listed = useMemo(() => (showProgram ? log.entries : log.entries.filter((e) => e.kind === "task")), [log, showProgram]);
+  const listed = useMemo(() => {
+    if (site !== null) return log.entries.filter((e) => e.kind === "task" && e.sites.includes(site));
+    return showProgram ? log.entries : log.entries.filter((e) => e.kind === "task");
+  }, [log, showProgram, site]);
   const shown = useMemo(() => (counts ? listed.filter((e) => counts.has(entryKey(e))) : listed), [listed, counts]);
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const selected = selectedKey === null ? undefined : listed.find((e) => entryKey(e) === selectedKey);
   const [onlyMatching, setOnlyMatching] = useState(true);
-  const tasks = log.entries.filter((e) => e.kind === "task").length;
-  const programs = log.entries.length - tasks;
+  const tasks = site === null ? log.entries.filter((e) => e.kind === "task").length : listed.length;
+  const programs = log.entries.filter((e) => e.kind === "program").length;
   const matchingLines = counts ? shown.reduce((n, e) => n + (counts.get(entryKey(e)) ?? 0), 0) : 0;
-  const what = showProgram ? (["entry", "entries"] as const) : (["task", "tasks"] as const);
+  const what = showProgram && site === null ? (["entry", "entries"] as const) : (["task", "tasks"] as const);
 
   return (
     <>
+      <SiteTabs sites={sites} site={site} onSelect={setSite} />
       <div className="log-summary">
         <span className="muted" role="status">
           {counts
@@ -225,14 +258,16 @@ function LogBody({ path, log, query }: { path: string; log: LogSummary; query: s
           </span>
         )}
         {search.error && <span className="error">Search failed: {search.error}</span>}
-        <label>
-          <input type="checkbox" checked={showProgram} onChange={(e) => setShowProgram(e.target.checked)} /> Show program
-          entries{programs > 0 && ` (${programs.toLocaleString("en-US")})`}
-        </label>
+        {site === null && (
+          <label>
+            <input type="checkbox" checked={showProgram} onChange={(e) => setShowProgram(e.target.checked)} /> Show program
+            entries{programs > 0 && ` (${programs.toLocaleString("en-US")})`}
+          </label>
+        )}
       </div>
       <div className="log-body">
         <div className="log-pane log-entries-pane">
-          <EntryTable entries={shown} selectedKey={selected ? selectedKey : null} onSelect={setSelectedKey} />
+          <EntryTable entries={shown} showSite={site === null} selectedKey={selected ? selectedKey : null} onSelect={setSelectedKey} />
         </div>
         <div className="log-pane log-lines-pane">
           {selected ? (
@@ -240,6 +275,7 @@ function LogBody({ path, log, query }: { path: string; log: LogSummary; query: s
               key={selectedKey}
               path={path}
               entry={selected}
+              site={site}
               withDate={log.multiDay}
               query={applied?.query ?? null}
               re={re}
@@ -262,23 +298,25 @@ const timeRange = (first: number, last: number, withDate: boolean, withMs: boole
 
 interface EntryTableProps {
   entries: readonly LogEntry[];
+  /** The Site column; left out when one site is selected. */
+  showSite: boolean;
   selectedKey: string | null;
   onSelect: (key: string) => void;
 }
 
-const EntryTable = memo(function EntryTable({ entries, selectedKey, onSelect }: EntryTableProps) {
+const EntryTable = memo(function EntryTable({ entries, showSite, selectedKey, onSelect }: EntryTableProps) {
   if (entries.length === 0) return <p className="muted">Nothing matches.</p>;
   return (
     <table className="overview-table log-table" aria-label="Tasks">
       <thead>
         <tr>
           <th>Task</th>
-          <th>Site</th>
+          {showSite && <th>Site</th>}
         </tr>
       </thead>
       <VirtualBody
         items={entries}
-        colSpan={2}
+        colSpan={showSite ? 2 : 1}
         renderRow={(e) => {
           const key = entryKey(e);
           return (
@@ -293,7 +331,7 @@ const EntryTable = memo(function EntryTable({ entries, selectedKey, onSelect }: 
                   {e.id}
                 </button>
               </td>
-              <td>{e.kind === "program" ? <span className="muted">Program</span> : e.sites.join(", ")}</td>
+              {showSite && <td>{e.kind === "program" ? <span className="muted">Program</span> : e.sites.join(", ")}</td>}
             </tr>
           );
         }}
@@ -310,6 +348,8 @@ type Row =
 interface TimelineProps {
   path: string;
   entry: LogEntry;
+  /** Only this site's lines, or null for all. */
+  site: string | null;
   withDate: boolean;
   /** The finished search's text, or null. */
   query: string | null;
@@ -318,22 +358,22 @@ interface TimelineProps {
   onOnlyMatching: (v: boolean) => void;
 }
 
-function Timeline({ path, entry, withDate, query, re, onlyMatching, onOnlyMatching }: TimelineProps) {
+function Timeline({ path, entry, site, withDate, query, re, onlyMatching, onOnlyMatching }: TimelineProps) {
   const filter = query !== null && onlyMatching ? query : null;
   // The groups for the current filter; null while they're read.
-  const [loaded, setLoaded] = useState<{ filter: string | null; groups: LineGroup[] } | null>(null);
+  const [loaded, setLoaded] = useState<{ site: string | null; filter: string | null; groups: LineGroup[] } | null>(null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
     let stale = false;
     setError(null);
-    logTimeline(path, entry.kind, entry.id, filter)
-      .then((groups) => !stale && setLoaded({ filter, groups }))
+    logTimeline(path, entry.kind, entry.id, site, filter)
+      .then((groups) => !stale && setLoaded({ site, filter, groups }))
       .catch((e) => !stale && setError(String(e)));
     return () => {
       stale = true;
     };
-  }, [path, entry.kind, entry.id, filter]);
-  const groups = loaded && loaded.filter === filter ? loaded.groups : null;
+  }, [path, entry.kind, entry.id, site, filter]);
+  const groups = loaded && loaded.site === site && loaded.filter === filter ? loaded.groups : null;
   const groupsNow = useRef(groups);
   groupsNow.current = groups;
 
@@ -358,7 +398,7 @@ function Timeline({ path, entry, withDate, query, re, onlyMatching, onOnlyMatchi
     // Lines that come in after the groups changed (a new search) belong to old groups: dropped.
     const put = (v: LogLine[] | string) =>
       setExpanded((m) => (m.has(i) && groupsNow.current === asked ? new Map(m).set(i, v) : m));
-    logLines(path, entry.kind, entry.id, filter, g.start, g.count).then(put, (e) => put(String(e)));
+    logLines(path, entry.kind, entry.id, site, filter, g.start, g.count).then(put, (e) => put(String(e)));
   };
 
   const rows = useMemo(() => {
@@ -379,7 +419,9 @@ function Timeline({ path, entry, withDate, query, re, onlyMatching, onOnlyMatchi
       <div className="timeline-head">
         <h3>
           {entry.id}
-          {entry.kind === "task" && entry.sites.length > 0 && <span className="muted"> · {entry.sites.join(", ")}</span>}
+          {entry.kind === "task" && entry.sites.length > 0 && (
+            <span className="muted"> · {site === null ? entry.sites.join(", ") : site}</span>
+          )}
         </h3>
         {query !== null && (
           <label>
