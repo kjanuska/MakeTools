@@ -189,6 +189,7 @@ The user doesn't edit tasks one row at a time. They think of a task file as a **
     - **Nothing picked or typed means `random`** (2026-12-14, at the user's request): the dropdown shows `random` with nothing ticked, an emptied custom box writes `random`, and new size rows and a first input start as `random`. An empty size already in a file is still flagged, not changed on its own.
     - Other numeric sizes already in a file (e.g. 13.5) show in the list and as a ticked option while they're picked.
     - A ticked size goes before the first bigger one; the rest keep their order.
+    - **Shift-click** ticks or unticks a range: click a size, then shift-click another (the label text works too). Every size between them, both included and in either direction, gets the shift-clicked size's new state; others don't change. Without an earlier click, shift-click is a normal click. The starting size is forgotten when the dropdown closes.
   - **Field names:** fields show readable names such as "Proxy Group" and "Cart Quantity", with a short hint under each. The file keeps its own column names.
   - **% lists** (inputs and every split):
     - A dashed **"+"** row adds a row, and × removes one.
