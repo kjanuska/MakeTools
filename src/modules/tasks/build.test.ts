@@ -4,6 +4,8 @@ import { isRecord } from "../../lib/table/ops";
 import { TASK_SCHEMA, type TaskContext } from "./schema";
 import {
   allocate,
+  countToPercent,
+  inputTaskCounts,
   apportion,
   breakdown,
   emptyPlan,
@@ -203,6 +205,17 @@ describe("generateRows", () => {
       expect(r[C.cartQuantity]).toBe("1");
     }
     expect(planErrors(p, CTX)).toEqual([]);
+  });
+
+  it("quantities typed as tasks give exactly those counts, and a base of 0 gives no number", () => {
+    const p = userPlan();
+    const total = planTotal(p);
+    const typed = [1, 2, 3, total - 6];
+    const inputs = typed.map((n, i) => ({ ...newInput(p.inputs[0]), input: "i" + i, percent: countToPercent(n, total) }));
+    expect(inputTaskCounts({ ...p, inputs })).toEqual(typed);
+    expect(countToPercent(5, 0)).toBeNaN();
+    expect(countToPercent(NaN, 10)).toBeNaN();
+    expect(planErrors({ ...p, inputs: inputs.slice(0, 2) }, CTX, true)).toContain("Input tasks must add up to the total tasks.");
   });
 
   it("the user's example: exact totals per profile, input, proxy group and mode", () => {
