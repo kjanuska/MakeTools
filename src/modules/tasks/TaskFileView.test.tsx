@@ -27,7 +27,7 @@ vi.mock("../../lib/dialogs", () => ({
   askSaveDiscardCancel: vi.fn(),
   showMessage: vi.fn(),
 }));
-vi.mock("../../lib/window", () => ({ guardWindowClose: vi.fn() }));
+vi.mock("../../lib/window", () => ({ guardWindowClose: vi.fn(), appReady: vi.fn(async () => {}) }));
 
 beforeEach(() => {
   vi.mocked(getMakebotPath).mockResolvedValue(ROOT);

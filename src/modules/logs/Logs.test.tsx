@@ -25,7 +25,7 @@ vi.mock("../../lib/dialogs", () => ({
   askSaveDiscardCancel: vi.fn(),
   showMessage: vi.fn(),
 }));
-vi.mock("../../lib/window", () => ({ guardWindowClose: vi.fn() }));
+vi.mock("../../lib/window", () => ({ guardWindowClose: vi.fn(), appReady: vi.fn(async () => {}) }));
 vi.mock("../../lib/updater", () => ({ currentVersion: vi.fn(async () => "0.1.1"), findUpdate: vi.fn(async () => null) }));
 
 const ROOT = "C:\\Makebot";

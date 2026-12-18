@@ -26,7 +26,7 @@ vi.mock("../../lib/dialogs", () => ({
   askSaveDiscardCancel: vi.fn(),
   showMessage: vi.fn(),
 }));
-vi.mock("../../lib/window", () => ({ guardWindowClose: vi.fn() }));
+vi.mock("../../lib/window", () => ({ guardWindowClose: vi.fn(), appReady: vi.fn(async () => {}) }));
 
 const ROOT = "C:\\Makebot";
 const DIR = `${ROOT}\\profile`;
