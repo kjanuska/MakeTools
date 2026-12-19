@@ -1,4 +1,5 @@
 import { fileItem } from "../../test/fileList";
+import { optionLabels, pickOption } from "../../test/pickOption";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { mockIPC } from "@tauri-apps/api/mocks";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -139,16 +140,16 @@ describe("profiles grid", () => {
   it("uses dropdowns for a US state, ccMonth and ccYear", async () => {
     backend({ "g.csv": GOOD });
     await open();
-    for (const f of ["state", "ccMonth", "ccYear"]) expect(cell(1, f).tagName).toBe("SELECT");
+    for (const f of ["state", "ccMonth", "ccYear"]) expect(cell(1, f).getAttribute("role")).toBe("combobox");
     for (const f of ["profileName", "zipcode", "address1", "ccNumber", "country"]) expect(cell(1, f).tagName).toBe("INPUT");
-    expect(within(cell(1, "state")).getAllByRole("option")).toHaveLength(50);
+    expect(optionLabels(cell(1, "state"))).toHaveLength(50);
   });
 
   it("keeps an out-of-list value visible in its dropdown, marked current", async () => {
     backend({ "g.csv": `${H}\r\n${row("1", { state: "Il" })}\r\n` });
     await open();
     expect(cell(1, "state").value).toBe("Il");
-    expect(within(cell(1, "state")).getByRole("option", { name: "Il (current)" })).toBeTruthy();
+    expect(optionLabels(cell(1, "state"))).toContain("Il (current)");
   });
 
   it("other countries: free-text state, any zip, phone with +; saved byte-exact", async () => {
@@ -161,7 +162,7 @@ describe("profiles grid", () => {
     expect(status()).toContain("No errors");
     expect(cell(1, "state").tagName).toBe("INPUT");
     expect(cell(2, "state").value).toBe("東京都");
-    expect(cell(4, "state").tagName).toBe("SELECT");
+    expect(cell(4, "state").getAttribute("role")).toBe("combobox");
     type(1, "city", "Kaunas");
     await save();
     expect(saves[0].text).toBe(text.replace(",Vilnius,", ",Kaunas,"));
@@ -170,7 +171,7 @@ describe("profiles grid", () => {
   it("changing the country switches the state between dropdown and text, and the checks with it", async () => {
     backend({ "g.csv": `${H}\r\n${row("1", { zip: "PR1 1AA", state: "ENG" })}\r\n` });
     await open();
-    expect(cell(1, "state").tagName).toBe("SELECT");
+    expect(cell(1, "state").getAttribute("role")).toBe("combobox");
     expect(cell(1, "zipcode").title).toBe("zipcode must be exactly 5 digits");
     type(1, "country", "GB");
     expect(cell(1, "state").tagName).toBe("INPUT");
@@ -460,7 +461,7 @@ describe("row actions", () => {
     expect(within(panel).getByRole("button", { name: /Set on 0 selected rows/ })).toHaveProperty("disabled", true);
     clickRow(1);
     clickRow(3, { shiftKey: true });
-    fireEvent.change(within(panel).getByRole("combobox", { name: /Field/ }), { target: { value: "city" } });
+    pickOption(within(panel).getByRole("combobox", { name: /Field/ }), "city");
     fireEvent.change(within(panel).getByLabelText("New value"), { target: { value: "Rockford" } });
     fireEvent.click(within(panel).getByRole("button", { name: "Set on 3 selected rows" }));
     await save();
@@ -473,21 +474,21 @@ describe("row actions", () => {
     backend({ "g.csv": GOOD });
     await open();
     const panel = screen.getByRole("region", { name: "Bulk edit" });
-    fireEvent.change(within(panel).getByRole("combobox", { name: /Field/ }), { target: { value: "ccMonth" } });
-    expect(within(panel).getByLabelText("New value").tagName).toBe("SELECT");
+    pickOption(within(panel).getByRole("combobox", { name: /Field/ }), "ccMonth");
+    expect(within(panel).getByLabelText("New value").getAttribute("role")).toBe("combobox");
   });
 
   it("bulk edit of state follows the first selected row's country", async () => {
     backend({ "g.csv": `${H}\r\n${row("1")}\r\n${row("2").replace(",US,", ",GB,")}\r\n` });
     await open();
     const panel = screen.getByRole("region", { name: "Bulk edit" });
-    fireEvent.change(within(panel).getByRole("combobox", { name: /Field/ }), { target: { value: "state" } });
+    pickOption(within(panel).getByRole("combobox", { name: /Field/ }), "state");
     clickRow(1);
-    expect(within(panel).getByLabelText("New value").tagName).toBe("SELECT");
+    expect(within(panel).getByLabelText("New value").getAttribute("role")).toBe("combobox");
     clickRow(1);
     clickRow(2);
     expect(within(panel).getByLabelText("New value").tagName).toBe("INPUT");
-    fireEvent.change(within(panel).getByRole("combobox", { name: /Field/ }), { target: { value: "country" } });
+    pickOption(within(panel).getByRole("combobox", { name: /Field/ }), "country");
     expect(within(panel).getByLabelText("New value").getAttribute("list")).toBe(cell(1, "country").getAttribute("list"));
   });
 

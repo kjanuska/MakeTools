@@ -230,3 +230,13 @@ The user doesn't edit tasks one row at a time. They think of a task file as a **
 
 ## Open questions
 _None._ (Round 3, 2026-09-23: `color` is required; `paypal` and `monitor` are real modes.)
+
+## Dropdowns (KJ-12)
+
+Every dropdown in the app (grid cells, the "Add part…" list, Bulk edit's Field, Move/copy's target file, the builder's Profile Group) is one shared custom component (`src/components/Dropdown.tsx`) styled with the theme, in place of the native `<select>`. The size picker's toggle and menu use the same look.
+
+- The menu is drawn only while open, over the grid (not clipped by it), flips above the field when there's no room below, and closes on a click outside, scroll or resize.
+- Keys: **Alt+Down**, **Space** or **Enter** open it; letters jump to a matching option; Up/Down move and **Enter** picks; **Esc** closes without changing the value.
+- In a grid cell, **Up/Down and Enter on a closed dropdown move to the next/previous row** (as in other cells); use **Alt+Down** or **Space** to open it. While it's open, those keys stay in the menu. Enter opens it only where there's no row to move to.
+- Picking the value already set changes nothing. A value not in the list shows as "(current)".
+- The component has an optional search box (`searchable`) for the Profile Group picker (KJ-3); it isn't turned on yet. The `<datalist>` suggestion lists on text cells are unchanged.

@@ -104,11 +104,7 @@ button.link.error {
 }
 
 .size-toggle {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-  text-align: left;
+  flex: none;
 }
 
 .size-picker > .cell {
@@ -131,8 +127,6 @@ button.link.error {
 
 .size-menu label {
   display: block;
-  padding: 2px 4px;
-  cursor: pointer;
 }
 
 .size-menu label:hover {

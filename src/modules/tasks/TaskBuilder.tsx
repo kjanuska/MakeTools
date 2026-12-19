@@ -2,8 +2,9 @@
 // counts, inputs with a %, and for each input a % split of values for each
 // other field (in a panel under the input that opens and collapses). Next to
 // it are the task counts it gives, compared with the file as it is now.
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { Dropdown, type DropdownOption } from "../../components/Dropdown";
 import { Cell } from "../../components/table/cells";
 import type { CellType, TableUI } from "../../components/table/types";
 import { TASK_COL as C, TASK_FIELDS } from "../../lib/formats/tasks";
@@ -420,6 +421,14 @@ function GroupEditor({
   const counts = group.counts.map((c) => c.count);
   const spreadEvenly = counts.length > 0 && Math.max(...counts) - Math.min(...counts) <= 1;
 
+  const groupLabelId = useId();
+  const groupOptions: DropdownOption[] = groups.map((g) => ({
+    value: g,
+    label: `${g} (${plural(ctx.profileGroups.get(g)?.length ?? 0, "profile", "profiles")})`,
+  }));
+  if (!groups.includes(group.profileGroup)) {
+    groupOptions.unshift({ value: group.profileGroup, label: group.profileGroup || "Pick…" });
+  }
   const pickGroup = (name: string) => {
     const names = ctx.profileGroups.get(name) ?? [];
     const counts = evenCounts(Number.isFinite(total) ? total : 0, names.length);
@@ -433,19 +442,15 @@ function GroupEditor({
   return (
     <div className="builder-card group-card">
       <div className="builder-row">
-        <label className="field">
-          <span>Profile Group</span>
-          <select aria-label="Profile Group" value={group.profileGroup} onChange={(e) => pickGroup(e.target.value)}>
-            {!groups.includes(group.profileGroup) && (
-              <option value={group.profileGroup}>{group.profileGroup || "Pick…"}</option>
-            )}
-            {groups.map((g) => (
-              <option key={g} value={g}>
-                {g} ({plural(ctx.profileGroups.get(g)?.length ?? 0, "profile", "profiles")})
-              </option>
-            ))}
-          </select>
-        </label>
+        <div className="field">
+          <span id={`${groupLabelId}`}>Profile Group</span>
+          <Dropdown
+            aria-labelledby={groupLabelId}
+            value={group.profileGroup}
+            options={groupOptions}
+            onChange={pickGroup}
+          />
+        </div>
         <label className="field total-field">
           <span>Total tasks</span>
           <NumberInput

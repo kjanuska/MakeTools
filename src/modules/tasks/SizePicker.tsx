@@ -89,7 +89,7 @@ export function SizePicker({ value, label, onChange }: Props) {
       <button
         type="button"
         ref={toggleRef}
-        className={custom ? "size-toggle" : "cell size-toggle"}
+        className={custom ? "dropdown-trigger size-toggle" : "dropdown-trigger cell size-toggle"}
         aria-label={custom ? `Pick sizes: ${label}` : label}
         aria-haspopup="dialog"
         aria-expanded={open}

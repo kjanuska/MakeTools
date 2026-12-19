@@ -1,4 +1,5 @@
 import { fileItem } from "../../test/fileList";
+import { optionLabels, pickOption } from "../../test/pickOption";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { mockIPC } from "@tauri-apps/api/mocks";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -335,7 +336,7 @@ describe("moving and copying profiles between groups", () => {
   function transfer(target: string, mode: "Copy" | "Move") {
     fireEvent.click(btn("Move / copy to group"));
     const panel = screen.getByRole("region", { name: "Move or copy to group" });
-    fireEvent.change(within(panel).getByRole("combobox"), { target: { value: p(target) } });
+    pickOption(within(panel).getByRole("combobox"), p(target));
     fireEvent.click(within(panel).getByRole("button", { name: new RegExp(`^${mode}`) }));
     return panel;
   }
@@ -386,9 +387,7 @@ describe("moving and copying profiles between groups", () => {
     await openGroup("25");
     fireEvent.click(btn("Move / copy to group"));
     const panel = screen.getByRole("region", { name: "Move or copy to group" });
-    const options = within(panel)
-      .getAllByRole("option")
-      .map((o) => o.textContent);
+    const options = optionLabels(within(panel).getByRole("combobox"));
     expect(options).toEqual(["Choose…", "5", "empty"]);
     expect((within(panel).getByRole("button", { name: /^Copy/ }) as HTMLButtonElement).disabled).toBe(true);
   });
