@@ -8,7 +8,19 @@ export type UpdateStatus =
   | { kind: "latest" }
   | { kind: "available"; version: string }
   | { kind: "downloading"; version: string; progress: number | null }
+  | { kind: "restarting"; version: string }
   | { kind: "error"; message: string };
+
+/** Resolves once the browser has painted what was just rendered. */
+function afterPaint(): Promise<void> {
+  return new Promise((resolve) => {
+    if (typeof requestAnimationFrame !== "function") {
+      setTimeout(resolve, 50);
+      return;
+    }
+    requestAnimationFrame(() => setTimeout(resolve, 0));
+  });
+}
 
 export function updatePrompt(current: string | null, update: AvailableUpdate): string {
   const head = current
@@ -37,7 +49,11 @@ export function useUpdater(beforeInstall: () => Promise<boolean>) {
     }
     setStatus({ kind: "downloading", version: update.version, progress: null });
     try {
-      await update.install((progress) => setStatus({ kind: "downloading", version: update.version, progress }));
+      await update.download((progress) => setStatus({ kind: "downloading", version: update.version, progress }));
+      // Installing may close the app (Windows), so show "restarting" first.
+      setStatus({ kind: "restarting", version: update.version });
+      await afterPaint();
+      await update.install();
     } catch (e) {
       setStatus({ kind: "available", version: update.version });
       await showMessage(`The update couldn't be installed:\n${String(e)}`, "Update failed");

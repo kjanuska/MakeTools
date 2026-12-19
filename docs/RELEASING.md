@@ -9,7 +9,7 @@ The version is `major.minor.<commit count>`, for example `0.1.72`. `major.minor`
 
 ## How clients get updates
 - On start, the app fetches `latest.json` from the updater endpoint in `tauri.conf.json` (`plugins.updater.endpoints`). If that version is newer, it asks "Update now / Later" and shows the short in-app notes with a link to the full ones.
-- Update now first goes through the usual Save all / Discard / Cancel prompt for unsaved changes (Cancel postpones the update). It then downloads the installer, checks its signature, installs it and restarts.
+- Update now first goes through the usual Save all / Discard / Cancel prompt for unsaved changes (Cancel postpones the update). It then downloads the installer, checks its signature, installs it and restarts. A progress modal covers the app meanwhile: a bar while downloading (indeterminate if the size is unknown), then a "restarting" message. It can't be dismissed. If the download or install fails, the modal closes, "Update failed" is shown, and the update stays available in Settings.
 - Later keeps an "Update to X" button in Settings → Updates. That section also has "Check for updates".
 - A failed check on start (for example when offline) is silent. A manual check shows the error.
 - Clients only see a version once its release is published. Commits and draft releases don't reach them.

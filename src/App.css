@@ -1387,3 +1387,39 @@ tr.virtual-pad td {
   border: none;
   background: none;
 }
+
+/* Update progress (shell/UpdateProgressModal) */
+
+.progress-bar {
+  height: 8px;
+  overflow: hidden;
+  background: var(--border);
+  border-radius: 4px;
+}
+
+.progress-fill {
+  height: 100%;
+  background: var(--accent);
+  transition: width 0.15s linear;
+}
+
+.progress-bar.indeterminate .progress-fill {
+  width: 35%;
+  transition: none;
+  animation: progress-slide 1.2s ease-in-out infinite;
+}
+
+@keyframes progress-slide {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(300%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .progress-bar.indeterminate .progress-fill {
+    animation-duration: 3s;
+  }
+}
