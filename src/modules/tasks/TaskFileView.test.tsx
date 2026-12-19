@@ -1,4 +1,5 @@
 /// <reference types="node" />
+import { optionLabels, pickOption } from "../../test/pickOption";
 import { fileItem } from "../../test/fileList";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import fs from "node:fs";
@@ -40,7 +41,8 @@ const btn = (name: string) => screen.getByRole("button", { name }) as HTMLButton
 const tab = (name: string) => fireEvent.click(screen.getByRole("tab", { name }));
 const status = () => screen.getByRole("status").textContent ?? "";
 const field = (label: string) => screen.getByLabelText(label) as HTMLInputElement;
-const set = (label: string, value: string) => fireEvent.change(field(label), { target: { value } });
+const set = (label: string, value: string) =>
+  field(label).getAttribute("role") === "combobox" ? pickOption(field(label), value) : fireEvent.change(field(label), { target: { value } });
 /** Cells of a table row: the row's heading, then its cells. */
 const cells = (r: Element) => [...r.querySelectorAll("th, td")].map((t) => t.textContent);
 /** Body rows of a counts table as [value, tasks, share], or [value, now, new, share] while comparing. */
@@ -264,8 +266,8 @@ describe("task builder: field editors", () => {
     const label = "Mode for input 1 1";
     fireEvent.click(screen.getByLabelText(label));
     const editor = screen.getByRole("dialog", { name: `Edit ${label}` });
-    fireEvent.change(within(editor).getByLabelText("Add part"), { target: { value: "wait" } });
-    fireEvent.change(within(editor).getByLabelText("Add part"), { target: { value: "stuck" } });
+    pickOption(within(editor).getByLabelText("Add part"), "wait");
+    pickOption(within(editor).getByLabelText("Add part"), "stuck");
     const chips = () => [...screen.getByLabelText(label).querySelectorAll(".chip")].map((c) => c.textContent);
     expect(chips()).toEqual(["preload", "wait", "stuck"]);
     fireEvent.click(within(editor).getByRole("button", { name: "Move stuck left" }));
@@ -281,8 +283,8 @@ describe("task builder: field editors", () => {
     backend({ "b.csv": taskFile([task()]) });
     await openFile("b.csv");
     fireEvent.click(screen.getByLabelText("Mode for input 1 1"));
-    const options = within(screen.getByLabelText("Add part")).getAllByRole("option").map((o) => o.textContent);
-    expect(options.slice(1)).toEqual([
+    const options = optionLabels(screen.getByLabelText("Add part"));
+    expect(options).toEqual([
       "preload", "direct", "safe", "fast", "human", "wait", "pause", "login", "stuck",
       "shoppay", "lite", "store", "free", "cod", "paypal", "monitor",
     ]);
