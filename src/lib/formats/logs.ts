@@ -53,7 +53,7 @@ export interface LogLine {
 }
 
 export interface LogSearchResult {
-  matches: { id: string; kind: LogEntry["kind"]; count: number }[];
+  matches: { id: string; kind: LogEntry["kind"]; count: number; sites: { site: string; count: number }[] }[];
   lineCount: number;
 }
 

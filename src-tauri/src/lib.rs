@@ -81,19 +81,20 @@ async fn open_log(app: AppHandle, path: String) -> Result<logs::LogSummary, Stri
     blocking(app, move |c| Ok(c.index(&path)?.summary())).await
 }
 
-/// Read-only: an entry's lines oldest first, back-to-back repeats as one group; only lines matching `query` if given.
+/// Read-only: an entry's lines oldest first, back-to-back repeats as one group; only those of `site` and matching `query` if given.
 #[tauri::command]
 async fn log_timeline(
     app: AppHandle,
     path: String,
     kind: logs::EntryKind,
     id: String,
+    site: Option<String>,
     query: Option<String>,
 ) -> Result<Vec<logs::LineGroup>, String> {
     blocking(app, move |c| {
         let idx = c.current(&path)?;
         let re = query.as_deref().and_then(logs::matcher);
-        idx.timeline(&mut std::fs::File::open(&path)?, kind, &id, re.as_ref())
+        idx.timeline(&mut std::fs::File::open(&path)?, kind, &id, site.as_deref(), re.as_ref())
     })
     .await
 }
@@ -105,6 +106,7 @@ async fn log_lines(
     path: String,
     kind: logs::EntryKind,
     id: String,
+    site: Option<String>,
     query: Option<String>,
     start: u32,
     count: u32,
@@ -112,7 +114,7 @@ async fn log_lines(
     blocking(app, move |c| {
         let idx = c.current(&path)?;
         let re = query.as_deref().and_then(logs::matcher);
-        idx.lines(&mut std::fs::File::open(&path)?, kind, &id, re.as_ref(), start, count)
+        idx.lines(&mut std::fs::File::open(&path)?, kind, &id, site.as_deref(), re.as_ref(), start, count)
     })
     .await
 }

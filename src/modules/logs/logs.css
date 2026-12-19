@@ -137,3 +137,9 @@ mark {
   gap: 16px;
   flex-wrap: wrap;
 }
+
+/* One tab per site; many sites wrap onto more lines. */
+.site-tabs {
+  flex-wrap: wrap;
+  margin: 0 0 8px;
+}
