@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import App from "../../App";
 import { pickFolder } from "../../lib/dialogs";
 import type { LogFileEntry } from "../../lib/fs";
-import { searchMatcher, startFromName, type LineGroup, type LogEntry, type LogLine, type LogSummary } from "../../lib/formats/logs";
+import { searchMatcher, startFromName, type LineGroup, type LogEntry, type LogLine, type LogSearchResult, type LogSummary } from "../../lib/formats/logs";
 import { getLogsPath, getMakebotPath, setLogsPath } from "../../lib/settings";
 import { guardWindowClose } from "../../lib/window";
 import { LogStore, sortLogs } from "./store";
@@ -15,6 +15,8 @@ vi.mock("../../lib/settings", () => ({
   getShortcutOverrides: vi.fn(async () => ({})),
   setShortcutOverrides: vi.fn(async () => {}),
   getSites: vi.fn(async () => []),
+  getSiteNotes: vi.fn(async () => ({})),
+  setSiteNotes: vi.fn(async () => {}),
   setSites: vi.fn(async () => {}),
   getLogsPath: vi.fn(),
   setLogsPath: vi.fn(async () => {}),
@@ -25,7 +27,7 @@ vi.mock("../../lib/dialogs", () => ({
   askSaveDiscardCancel: vi.fn(),
   showMessage: vi.fn(),
 }));
-vi.mock("../../lib/window", () => ({ guardWindowClose: vi.fn() }));
+vi.mock("../../lib/window", () => ({ guardWindowClose: vi.fn(), appReady: vi.fn(async () => {}) }));
 vi.mock("../../lib/updater", () => ({ currentVersion: vi.fn(async () => "0.1.1"), findUpdate: vi.fn(async () => null) }));
 
 const ROOT = "C:\\Makebot";
@@ -71,9 +73,9 @@ function summary(recs: Rec[], name: string): LogSummary {
   const days = new Set(recs.map((r) => Math.floor(r.ms / 86_400_000)));
   return { startMs: startFromName(name), multiDay: days.size > 1, lineCount: recs.length, entries: [...entries.values()] };
 }
-const linesOf = (recs: Rec[], kind: string, id: string, query: string | null) => {
+const linesOf = (recs: Rec[], kind: string, id: string, site: string | null, query: string | null) => {
   const re = query ? searchMatcher(query) : null;
-  return recs.filter((r) => r.kind === kind && r.id === id && (!re || re.test(raw(r))));
+  return recs.filter((r) => r.kind === kind && r.id === id && (site === null || r.site === site) && (!re || re.test(raw(r))));
 };
 const toLine = (r: Rec, index: number): LogLine => ({ index, ms: r.ms, level: r.level, message: r.message, continuation: false });
 function timeline(lines: Rec[]): LineGroup[] {
@@ -118,20 +120,24 @@ function backend(files: LogFileEntry[], logs: Rec[][]) {
       case "open_log":
         return summary(log().recs, log().file.name);
       case "log_timeline":
-        return timeline(linesOf(log().recs, args.kind, args.id, args.query));
+        return timeline(linesOf(log().recs, args.kind, args.id, args.site, args.query));
       case "log_lines":
-        return linesOf(log().recs, args.kind, args.id, args.query)
+        return linesOf(log().recs, args.kind, args.id, args.site, args.query)
           .map(toLine)
           .slice(args.start, args.start + args.count);
       case "search_log": {
         const re = searchMatcher(args.query)!;
-        const matches = new Map<string, { id: string; kind: LogEntry["kind"]; count: number }>();
+        const matches = new Map<string, LogSearchResult["matches"][number]>();
         let lineCount = 0;
         for (const r of log().recs) {
           if (!re.test(raw(r))) continue;
           lineCount++;
-          const m = matches.get(r.kind + r.id) ?? { id: r.id, kind: r.kind, count: 0 };
+          const m = matches.get(r.kind + r.id) ?? { id: r.id, kind: r.kind, count: 0, sites: [] };
           m.count++;
+          if (r.site) {
+            const s = m.sites.find((x) => x.site === r.site) ?? m.sites[m.sites.push({ site: r.site, count: 0 }) - 1];
+            s.count++;
+          }
           matches.set(r.kind + r.id, m);
         }
         return { matches: [...matches.values()], lineCount };
@@ -142,6 +148,17 @@ function backend(files: LogFileEntry[], logs: Rec[][]) {
   });
 }
 
+// One task ID on two sites.
+const SHARED_LOG: Rec[] = [
+  t(ms(10, 10, 0, 1), "TASK-0001", "start a", "INFO", "a-com"),
+  t(ms(10, 10, 0, 2), "TASK-0001", "start b", "INFO", "b-com"),
+  t(ms(10, 10, 0, 3), "TASK-0001", "retry", "WARN", "a-com"),
+  t(ms(10, 10, 0, 4), "TASK-0001", "retry", "WARN", "a-com"),
+  t(ms(10, 10, 0, 5), "TASK-0002", "only b", "INFO", "b-com"),
+  t(ms(10, 10, 0, 6), "TASK-0003", "start a", "INFO", "a-com"),
+  p(ms(10, 10, 0, 7), "CsvUtil", "start of the program"),
+];
+const SHARED = logFile("5a5a5a5a", "app-2026-12-10_10-00-00.log", SHARED_LOG);
 const OLD = logFile("426b18cf", "app-2026-12-09_11-16-29.log", OLD_LOG);
 const NEW = logFile("33e18deb", "app-2026-12-10_23-44-52.log", NEW_LOG);
 
@@ -149,7 +166,7 @@ beforeEach(() => {
   vi.mocked(getMakebotPath).mockResolvedValue(ROOT);
   vi.mocked(getLogsPath).mockResolvedValue(JP);
   vi.mocked(guardWindowClose).mockResolvedValue(() => {});
-  backend([OLD, NEW], [OLD_LOG, NEW_LOG]);
+  backend([OLD, NEW, SHARED], [OLD_LOG, NEW_LOG, SHARED_LOG]);
 });
 
 const btn = (name: string | RegExp) => screen.getByRole("button", { name });
@@ -208,7 +225,7 @@ describe("Logs tab", () => {
     const list = await openLogs();
     await list.findByRole("button", { name: /2026-12-10 23:44:52/ });
     const items = list.getAllByRole("button").filter((b) => b.className.includes("file-item"));
-    expect(items.map((b) => b.firstElementChild!.textContent)).toEqual(["2026-12-10 23:44:52", "2026-12-09 11:16:29"]);
+    expect(items.map((b) => b.firstElementChild!.textContent)).toEqual(["2026-12-10 23:44:52", "2026-12-10 10:00:00", "2026-12-09 11:16:29"]);
     expect(items[0].title).toBe("33e18deb\\logs\\app-2026-12-10_23-44-52.log");
   });
 
@@ -447,5 +464,107 @@ describe("LogStore", () => {
     const b = logFile("r", "app-2026-12-10_10-54-31.log", []);
     const c = { ...logFile("r", "weird.log", []), modifiedMs: Date.UTC(2026, 11, 11) };
     expect(sortLogs([a, c, b]).map((f) => f.name)).toEqual(["weird.log", "app-2026-12-10_10-54-31.log", "app-2026-12-09_11-16-29.log"]);
+  });
+});
+
+describe("Site filter", () => {
+  const SHARED_TITLE = "2026-12-10 10:00:00";
+  const tabs = () => within(screen.getByRole("tablist", { name: "Sites" })).getAllByRole("tab");
+  const tabNames = () => tabs().map((t) => t.textContent);
+  const pickSite = (name: string) => fireEvent.click(screen.getByRole("tab", { name }));
+  const ids = () => entryRows().map((r) => r[0]);
+  const search = (text: string) => fireEvent.change(screen.getByRole("searchbox", { name: "Search this log" }), { target: { value: text } });
+  const status = () => screen.getByRole("status").textContent;
+
+  it("lists All and every site of this log only, starting on All", async () => {
+    await openLog(SHARED_TITLE);
+    expect(tabNames()).toEqual(["All", "a-com", "b-com"]);
+    expect(screen.getByRole("tab", { name: "All" }).getAttribute("aria-selected")).toBe("true");
+    expect(ids()).toEqual(["TASK-0001", "TASK-0002", "TASK-0003"]);
+    expect(entryRows()[0]).toEqual(["TASK-0001", "a-com, b-com"]);
+    expect(status()).toBe("3 tasks");
+  });
+
+  it("lists only the tasks that have lines for the selected site, in number order", async () => {
+    await openLog(SHARED_TITLE);
+    pickSite("a-com");
+    expect(ids()).toEqual(["TASK-0001", "TASK-0003"]);
+    expect(status()).toBe("2 tasks");
+    // The Site column would only repeat the tab.
+    expect(screen.queryByRole("columnheader", { name: "Site" })).toBeNull();
+    pickSite("b-com");
+    expect(ids()).toEqual(["TASK-0001", "TASK-0002"]);
+    pickSite("All");
+    expect(screen.getByRole("columnheader", { name: "Site" })).toBeTruthy();
+    expect(ids()).toEqual(["TASK-0001", "TASK-0002", "TASK-0003"]);
+  });
+
+  it("shows only the selected site's lines of a task used on two sites, repeats included", async () => {
+    await openLog(SHARED_TITLE);
+    pickSite("a-com");
+    await openEntry("TASK-0001");
+    expect(lineRows("TASK-0001").map((r) => r[2])).toEqual(["start a", "×2 retry"]);
+    fireEvent.click(btn("Show 2 repeated lines"));
+    await waitFor(() => expect(lineRows("TASK-0001")).toHaveLength(4));
+    expect(lineRows("TASK-0001").map((r) => r[2])).toEqual(["start a", "×2 retry", "retry", "retry"]);
+    pickSite("b-com");
+    await waitFor(() => expect(lineRows("TASK-0001").map((r) => r[2])).toEqual(["start b"]));
+    expect(screen.getByRole("heading", { name: /TASK-0001/ }).textContent).toBe("TASK-0001 · b-com");
+    pickSite("All");
+    await waitFor(() => expect(lineRows("TASK-0001")).toHaveLength(3));
+    const asked = callArgs.filter((c) => c.cmd === "log_timeline" || c.cmd === "log_lines").map((c) => [c.cmd, c.args.site]);
+    expect(asked).toEqual([
+      ["log_timeline", "a-com"],
+      ["log_lines", "a-com"],
+      ["log_timeline", "b-com"],
+      ["log_timeline", null],
+    ]);
+  });
+
+  it("closes the open task's timeline when the site has no lines of it", async () => {
+    await openLog(SHARED_TITLE);
+    await openEntry("TASK-0003");
+    pickSite("b-com");
+    expect(screen.queryByRole("table", { name: "Lines of TASK-0003" })).toBeNull();
+    expect(screen.getByText("Select a task to see its lines.")).toBeTruthy();
+  });
+
+  it("limits the search to the selected site, and keeps every site in the tabs", async () => {
+    await openLog(SHARED_TITLE);
+    search("start");
+    await waitFor(() => expect(status()).toBe("3 matching lines in 2 tasks"));
+    expect(ids()).toEqual(["TASK-0001", "TASK-0003"]);
+    pickSite("b-com");
+    expect(status()).toBe("1 matching line in 1 task");
+    expect(ids()).toEqual(["TASK-0001"]);
+    expect(tabNames()).toEqual(["All", "a-com", "b-com"]);
+    // No new search is needed to switch sites.
+    expect(callArgs.filter((c) => c.cmd === "search_log")).toHaveLength(1);
+    search("only");
+    await waitFor(() => expect(ids()).toEqual(["TASK-0002"]));
+    pickSite("a-com");
+    expect(await screen.findByText("Nothing matches.")).toBeTruthy();
+    expect(status()).toBe("0 matching lines in 0 tasks");
+    expect(tabNames()).toEqual(["All", "a-com", "b-com"]);
+  });
+
+  it("keeps program entries under All only", async () => {
+    await openLog(SHARED_TITLE);
+    fireEvent.click(screen.getByRole("checkbox", { name: /Show program entries/ }));
+    expect(ids()).toContain("CsvUtil");
+    pickSite("a-com");
+    expect(ids()).toEqual(["TASK-0001", "TASK-0003"]);
+    expect(screen.queryByRole("checkbox", { name: /Show program entries/ })).toBeNull();
+    pickSite("All");
+    expect(ids()).toContain("CsvUtil");
+  });
+
+  it("starts on All with that log's own sites when another log is opened", async () => {
+    await openLog(SHARED_TITLE);
+    pickSite("b-com");
+    fireEvent.click(within(logsList()).getByRole("button", { name: /2026-12-10 23:44:52/ }));
+    await screen.findByRole("table", { name: "Tasks" });
+    expect(tabNames()).toEqual(["All", "us-supreme-com", "www-usmint-gov"]);
+    expect(screen.getByRole("tab", { name: "All" }).getAttribute("aria-selected")).toBe("true");
   });
 });

@@ -73,6 +73,13 @@ All rules live in `src/lib/rules/tasks.ts`, using the same engine and one-line-p
   - **Rename:** first a warning ("This changes the site in N tasks in M files"). Then every task file using it is **updated and saved directly**, each backed up first, with no staging. A file that already has unsaved edits gets the rename added to those edits instead, so the user's unsaved work isn't saved without them.
   - **Remove:** allowed. Tasks that still use the site become invalid and are flagged.
 
+### Site notes
+- Free-text notes per site (e.g. "Complex can drop late", input formatting quirks), shown on a task file's **Tasks** view between the toolbar/status line and "1 Profiles". Not shown in Raw rows.
+- One labelled, multi-line field per distinct site in the file, following the builder's current plan (unsaved edits included); read-only files use their saved rows. A site without a note shows a compact "Add note for <site>" button.
+- Notes are **global per site**, kept in the app's settings (`siteNotes`), so a note shows in every file using the site. They are not in the task CSV, don't mark the file as unsaved, and Discard doesn't touch them.
+- They autosave shortly after typing, and are written before the window closes. If they can't be loaded, they're shown read-only and an error is reported, so existing notes are never overwritten.
+- **Rename** moves the note to the new name (a note already under the new name is kept). **Remove** keeps the note, so it returns if the site is added again.
+
 ### Modes
 A mode is an **ordered list of parts joined with no separator**, e.g. `preload` + `stuck` + `wait` = `preloadstuckwait`.
 - **Editor (task builder only; the raw rows show the mode as plain text):** an ordered multi-select. The chosen parts appear as chips in order. Parts are added from a dropdown (appended at the end), and can be removed or moved left/right.
@@ -189,10 +196,12 @@ The user doesn't edit tasks one row at a time. They think of a task file as a **
     - **Nothing picked or typed means `random`** (2026-12-14, at the user's request): the dropdown shows `random` with nothing ticked, an emptied custom box writes `random`, and new size rows and a first input start as `random`. An empty size already in a file is still flagged, not changed on its own.
     - Other numeric sizes already in a file (e.g. 13.5) show in the list and as a ticked option while they're picked.
     - A ticked size goes before the first bigger one; the rest keep their order.
+    - **Shift-click** ticks or unticks a range: click a size, then shift-click another (the label text works too). Every size between them, both included and in either direction, gets the shift-clicked size's new state; others don't change. Without an earlier click, shift-click is a normal click. The starting size is forgotten when the dropdown closes.
   - **Field names:** fields show readable names such as "Proxy Group" and "Cart Quantity", with a short hint under each. The file keeps its own column names.
   - **% lists** (inputs and every split):
     - A dashed **"+"** row adds a row, and × removes one.
     - **"Distribute evenly"** keeps the %s equal, including when rows are added or removed. It starts ticked when the %s are already equal (one value at 100% counts). Unticking it puts back each row's % from before it was ticked: rows removed meanwhile drop out, and rows added meanwhile keep their even share. A list that started even keeps its %s. Then the %s can be typed. (Revert added at the user's request on 2026-09-30.)
+    - **Enter shares as (added for KJ-5):** a switch at the top of the Inputs step, "Percentages" (default) or "Number of tasks", for the input list and every split under it. It only changes how shares are shown and typed; the plan still stores %s, so switching never changes the generated counts or marks the file as unsaved, and the choice is not remembered (the file cannot hold it). In task mode each share is a whole number of tasks: inputs out of the total, split values out of that input's tasks. A typed count becomes `count * 100 / base`, unrounded. When the shares add up, the counts shown are the generated ones (e.g. 34/33/33 for "Distribute evenly" over 100), also for inputs with identical splits that are rounded together. The sum note and the problems read in tasks ("Total 3 of 4 tasks (must be 4)", "Input tasks must add up to the total tasks."), and block Save as %s do. Changing the total in step 1 scales the counts, since the %s are kept. A list whose base is 0 or not a number stays in %s, so no NaN or Infinity is written to the plan.
     - A "Total" note shows when the %s don't add up to 100.
   - (Changed at the second check on 2026-09-30. It used to have "Add value" and "Even %" buttons and field keys as names.)
   - Problems are listed, and the counts fall back to the file's until they're fixed.
@@ -221,3 +230,13 @@ The user doesn't edit tasks one row at a time. They think of a task file as a **
 
 ## Open questions
 _None._ (Round 3, 2026-09-23: `color` is required; `paypal` and `monitor` are real modes.)
+
+## Dropdowns (KJ-12)
+
+Every dropdown in the app (grid cells, the "Add part…" list, Bulk edit's Field, Move/copy's target file, the builder's Profile Group) is one shared custom component (`src/components/Dropdown.tsx`) styled with the theme, in place of the native `<select>`. The size picker's toggle and menu use the same look.
+
+- The menu is drawn only while open, over the grid (not clipped by it), flips above the field when there's no room below, and closes on a click outside, scroll or resize.
+- Keys: **Alt+Down**, **Space** or **Enter** open it; letters jump to a matching option; Up/Down move and **Enter** picks; **Esc** closes without changing the value.
+- In a grid cell, **Up/Down and Enter on a closed dropdown move to the next/previous row** (as in other cells); use **Alt+Down** or **Space** to open it. While it's open, those keys stay in the menu. Enter opens it only where there's no row to move to.
+- Picking the value already set changes nothing. A value not in the list shows as "(current)".
+- The component has an optional search box (`searchable`) for the Profile Group picker (KJ-3); it isn't turned on yet. The `<datalist>` suggestion lists on text cells are unchanged.

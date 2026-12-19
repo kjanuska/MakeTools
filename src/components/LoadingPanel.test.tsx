@@ -25,6 +25,8 @@ vi.mock("../lib/settings", () => ({
   getShortcutOverrides: vi.fn(async () => ({})),
   setShortcutOverrides: vi.fn(async () => {}),
   getSites: vi.fn(async () => ["kith.com"]),
+  getSiteNotes: vi.fn(async () => ({})),
+  setSiteNotes: vi.fn(async () => {}),
   setSites: vi.fn(async () => {}),
   getLogsPath: vi.fn(async () => null),
   setLogsPath: vi.fn(async () => {}),
@@ -35,7 +37,7 @@ vi.mock("../lib/dialogs", () => ({
   askSaveDiscardCancel: vi.fn(),
   showMessage: vi.fn(),
 }));
-vi.mock("../lib/window", () => ({ guardWindowClose: vi.fn() }));
+vi.mock("../lib/window", () => ({ guardWindowClose: vi.fn(), appReady: vi.fn(async () => {}) }));
 
 const ROOT = "C:\\Makebot";
 const PROFILE = `1,Jane,Doe,jane1@example.com,101 Main St,,Springfield,IL,62701,US,2175550100,4111111111111111,01,28,123`;

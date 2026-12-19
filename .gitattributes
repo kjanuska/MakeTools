@@ -7,3 +7,6 @@
 *.png binary
 *.ico binary
 *.icns binary
+
+# Shell scripts must keep LF so they run on Linux.
+*.sh text eol=lf

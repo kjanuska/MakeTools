@@ -138,8 +138,9 @@ button:disabled {
   margin-bottom: 6px;
 }
 
-.file-list-head > span:first-child {
+.file-list-head > .file-search {
   flex: 1;
+  min-width: 0;
 }
 
 .file-new {
@@ -337,7 +338,6 @@ button[aria-pressed="true"] {
 }
 
 input,
-select,
 textarea {
   font: inherit;
   color: inherit;
@@ -747,7 +747,7 @@ button.link {
   padding: 0 6px;
 }
 
-.parts-editor select {
+.parts-editor .dropdown-trigger {
   margin-right: 6px;
 }
 
@@ -1422,4 +1422,88 @@ tr.virtual-pad td {
   .progress-bar.indeterminate .progress-fill {
     animation-duration: 3s;
   }
+}
+
+/* Dropdowns (components/Dropdown.tsx); the size picker's toggle and menu share this look. */
+.dropdown-trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+  padding: 2px 6px;
+  text-align: left;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 3px;
+}
+
+.grid .cell.dropdown-trigger {
+  display: flex;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+}
+
+.dropdown-trigger:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
+}
+
+.dropdown-trigger[aria-expanded="true"] {
+  border-color: var(--accent);
+}
+
+.dropdown-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dropdown-caret {
+  flex: none;
+  color: var(--muted);
+}
+
+.dropdown-menu {
+  position: fixed;
+  z-index: 100;
+  padding: 4px;
+  overflow-y: auto;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  box-shadow: 0 6px 20px rgb(0 0 0 / 0.18);
+}
+
+.dropdown-option,
+.size-menu label {
+  padding: 5px 10px;
+  border-radius: 4px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.dropdown-option.active {
+  background: var(--accent-bg);
+}
+
+.dropdown-option[aria-selected="true"] {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.dropdown-option[aria-disabled="true"] {
+  color: var(--muted);
+  cursor: default;
+}
+
+.dropdown-search {
+  width: 100%;
+  margin-bottom: 4px;
+}
+
+.dropdown-empty {
+  padding: 5px 10px;
 }

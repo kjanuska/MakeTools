@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { Dropdown, type DropdownOption } from "../Dropdown";
 import type { CellType } from "./types";
 
 /** Option value that stands for "Add…" in a dropdown. */
@@ -50,24 +51,17 @@ export function Cell<Ctx>(props: CellProps<Ctx>) {
     case "select": {
       const options = type.options(values, ctx);
       const off = disabled || type.disabled?.(values);
+      const items: DropdownOption[] = options.map((o) => ({ value: o, label: o }));
+      if (!options.includes(value)) items.unshift({ value, label: value === "" ? "" : `${value} (current)` });
+      if (type.add) items.push({ value: ADD_OPTION, label: type.add.label });
       return (
-        <select
+        <Dropdown
           {...common}
           disabled={off}
           value={value}
-          onChange={(e) => {
-            if (e.target.value === ADD_OPTION) onRequestAdd?.();
-            else onChange(e.target.value);
-          }}
-        >
-          {!options.includes(value) && <option value={value}>{value === "" ? "" : `${value} (current)`}</option>}
-          {options.map((o) => (
-            <option key={o} value={o}>
-              {o}
-            </option>
-          ))}
-          {type.add && <option value={ADD_OPTION}>{type.add.label}</option>}
-        </select>
+          options={items}
+          onChange={(v) => (v === ADD_OPTION ? onRequestAdd?.() : onChange(v))}
+        />
       );
     }
     case "spin":
@@ -186,20 +180,13 @@ function PartsCell<Ctx>(props: CellProps<Ctx> & { type: Extract<CellType<Ctx>, {
               "{value}" isn't made of known parts. <button onClick={() => set([])}>Clear</button>
             </p>
           )}
-          <select
+          <Dropdown
             aria-label="Add part"
             value=""
-            onChange={(e) => {
-              if (e.target.value) set([...(parts ?? []), e.target.value]);
-            }}
-          >
-            <option value="">Add part…</option>
-            {type.parts.map((p) => (
-              <option key={p} value={p}>
-                {p}
-              </option>
-            ))}
-          </select>
+            placeholder="Add part…"
+            options={type.parts.map((p) => ({ value: p, label: p }))}
+            onChange={(v) => set([...(parts ?? []), v])}
+          />
           <button onClick={() => setOpen(false)}>Done</button>
         </div>
       )}

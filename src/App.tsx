@@ -16,6 +16,8 @@ import {
   getMakebotPath,
   getShortcutOverrides,
   getSites,
+  getSiteNotes,
+  setSiteNotes as saveSiteNotes,
   setLogsPath,
   setMakebotPath,
   setShortcutOverrides,
@@ -31,7 +33,7 @@ import {
 } from "./lib/shortcuts";
 import type { TableStore } from "./lib/table/store";
 import { useStoreVersion } from "./lib/table/store";
-import { guardWindowClose } from "./lib/window";
+import { appReady, guardWindowClose } from "./lib/window";
 import { AccountFileView } from "./modules/accounts/AccountFileView";
 import { AccountsOverview } from "./modules/accounts/AccountsOverview";
 import { AccountStore } from "./modules/accounts/store";
@@ -58,6 +60,7 @@ import { UpdateSettings } from "./shell/UpdateSettings";
 import { useDiskCounts, useTextCounter, type FileCount } from "./shell/useFileCounts";
 import { plural, useFileMenu } from "./shell/useFileMenu";
 import { useFolders } from "./shell/useFolders";
+import { startupReady } from "./shell/startup";
 import { useUpdater } from "./shell/useUpdater";
 
 const folderOf = (id: ModuleId) => MODULES.find((m) => m.id === id)!.folder;
@@ -100,7 +103,13 @@ export default function App() {
   const [findRequest, setFindRequest] = useState(0);
   // The global site list: undefined while loading, null if never saved (seeded from the task files).
   const [sites, setSites] = useState<string[] | null | undefined>(undefined);
+  // Site notes: undefined while loading, null if loading failed (then they're read-only, so nothing is overwritten).
+  const [siteNotes, setSiteNotes] = useState<Record<string, string> | null | undefined>(undefined);
+  const siteNotesRef = useRef(siteNotes);
+  siteNotesRef.current = siteNotes;
+  const notesTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [tasksScanned, setTasksScanned] = useState(false);
+  const [profilesScanned, setProfilesScanned] = useState(false);
   const profileVersion = useStoreVersion(profileStore);
   useStoreVersion(taskStore);
   useStoreVersion(proxyStore);
@@ -123,6 +132,12 @@ export default function App() {
     getSites()
       .then(setSites)
       .catch(() => setSites(null));
+    getSiteNotes()
+      .then(setSiteNotes)
+      .catch((e) => {
+        setSiteNotes(null);
+        setError(`Couldn't load the site notes: ${e}`);
+      });
     getLogsPath()
       .then(setLogsRoot)
       .catch(() => setLogsRoot(null));
@@ -138,11 +153,11 @@ export default function App() {
   const profileFiles = folders.profiles.files;
   const taskFiles = folders.tasks.files;
   useEffect(() => {
-    if (profileFiles) void profileStore.scan(profileFiles);
+    if (profileFiles) void profileStore.scan(profileFiles).finally(() => setProfilesScanned(true));
   }, [profileFiles, profileStore]);
   useEffect(() => {
     if (!taskFiles) return;
-    void taskStore.scan(taskFiles).then(() => setTasksScanned(true));
+    void taskStore.scan(taskFiles).finally(() => setTasksScanned(true));
   }, [taskFiles, taskStore]);
 
   // First run: the site list starts as the sites the task files already use.
@@ -177,6 +192,32 @@ export default function App() {
     saveSites(next).catch((e) => setError(`Couldn't save the site list: ${e}`));
   }
 
+  /** Writes the notes now, if a change is waiting. */
+  function flushSiteNotes() {
+    if (notesTimer.current === null) return;
+    clearTimeout(notesTimer.current);
+    notesTimer.current = null;
+    const notes = siteNotesRef.current;
+    if (notes) saveSiteNotes(notes).catch((e) => setError(`Couldn't save the site notes: ${e}`));
+  }
+
+  function storeSiteNotes(next: Record<string, string>) {
+    siteNotesRef.current = next;
+    setSiteNotes(next);
+    if (notesTimer.current !== null) clearTimeout(notesTimer.current);
+    notesTimer.current = setTimeout(flushSiteNotes, 500);
+  }
+
+  /** Sets (or, when empty, clears) a site's note; saved shortly after the last edit. */
+  function changeSiteNote(site: string, note: string) {
+    const current = siteNotesRef.current;
+    if (!current) return;
+    const next = { ...current };
+    if (note === "") delete next[site];
+    else next[site] = note;
+    storeSiteNotes(next);
+  }
+
   const sitesRef = useRef(sites);
   sitesRef.current = sites;
   const [taskUI] = useState(() =>
@@ -195,6 +236,13 @@ export default function App() {
     if (!ok) return null;
     const next = (sites ?? []).map((s) => (s === from ? to : s));
     updateSites(next);
+    // The note moves with the site, unless the new name already has one (that one stays).
+    const notes = siteNotesRef.current;
+    if (notes && notes[from] !== undefined && notes[to] === undefined) {
+      const { [from]: moved, ...rest } = notes;
+      storeSiteNotes({ ...rest, [to]: moved });
+      flushSiteNotes();
+    }
     // Check the renamed tasks against the new list right away, before saving them.
     taskStore.setContext({ ...taskStore.getContext(), sites: next });
     const r = await renameSiteEverywhere(taskStore, from, to, confirmOverwrite);
@@ -240,8 +288,20 @@ export default function App() {
       .catch(() => setRoot(null));
   }, []);
 
+  // Once the first data is in (or there is none to load), the splash gives way to the window.
+  const ready = startupReady(root, folders, profilesScanned, tasksScanned);
+  const revealed = useRef(false);
   useEffect(() => {
-    const unlisten = guardWindowClose(() => resolveUnsaved("closing")).catch(() => null);
+    if (!ready || revealed.current) return;
+    revealed.current = true;
+    appReady().catch(() => {});
+  }, [ready]);
+
+  useEffect(() => {
+    const unlisten = guardWindowClose(async () => {
+      flushSiteNotes();
+      return resolveUnsaved("closing");
+    }).catch(() => null);
     return () => {
       unlisten.then((f) => f?.());
     };
@@ -513,6 +573,8 @@ export default function App() {
         files={taskFiles ?? []}
         onBack={() => setSelected(null)}
         highlightId={highlight}
+        siteNotes={siteNotes ?? null}
+        onSiteNote={changeSiteNote}
       />
     ) : (
       <AfterFirstPaint key="tasks" label="task files">
@@ -622,6 +684,7 @@ export default function App() {
       )}
       {!settingsOpen && !logsOpen && (
       <FileList
+        key={mod.id}
         dir={dir}
         files={list.files}
         columns={mod.columns}

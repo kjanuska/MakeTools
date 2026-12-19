@@ -1,9 +1,10 @@
 import { fileItem } from "../../test/fileList";
+import { optionLabels, pickOption } from "../../test/pickOption";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import App from "../../App";
 import { confirmAction } from "../../lib/dialogs";
-import { getMakebotPath, getSites, setSites } from "../../lib/settings";
+import { getMakebotPath, getSiteNotes, getSites, setSiteNotes, setSites } from "../../lib/settings";
 import { guardWindowClose } from "../../lib/window";
 import { backend, H, ROOT, task, taskFile } from "./testing";
 
@@ -13,6 +14,8 @@ vi.mock("../../lib/settings", () => ({
   getShortcutOverrides: vi.fn(async () => ({})),
   setShortcutOverrides: vi.fn(async () => {}),
   getSites: vi.fn(),
+  getSiteNotes: vi.fn(async () => ({})),
+  setSiteNotes: vi.fn(async () => {}),
   setSites: vi.fn(async () => {}),
   getLogsPath: vi.fn(async () => null),
   setLogsPath: vi.fn(async () => {}),
@@ -23,7 +26,7 @@ vi.mock("../../lib/dialogs", () => ({
   askSaveDiscardCancel: vi.fn(),
   showMessage: vi.fn(),
 }));
-vi.mock("../../lib/window", () => ({ guardWindowClose: vi.fn() }));
+vi.mock("../../lib/window", () => ({ guardWindowClose: vi.fn(), appReady: vi.fn(async () => {}) }));
 
 beforeEach(() => {
   vi.mocked(getMakebotPath).mockResolvedValue(ROOT);
@@ -34,10 +37,13 @@ beforeEach(() => {
 
 const cell = (n: number, field: string) => screen.getByLabelText(`Row ${n} ${field}`) as HTMLInputElement;
 const td = (n: number, field: string) => cell(n, field).closest("td")!;
-const type = (n: number, field: string, value: string) => fireEvent.change(cell(n, field), { target: { value } });
+const type = (n: number, field: string, value: string) =>
+  cell(n, field).getAttribute("role") === "combobox"
+    ? pickOption(cell(n, field), value)
+    : fireEvent.change(cell(n, field), { target: { value } });
 const btn = (name: string) => screen.getByRole("button", { name }) as HTMLButtonElement;
 const status = () => screen.getByRole("status").textContent ?? "";
-const options = (el: HTMLElement) => within(el).getAllByRole("option").map((o) => o.textContent);
+const options = (el: HTMLElement) => optionLabels(el);
 const extra = (n: number, header: string) => screen.getByLabelText(`Row ${n} ${header}`);
 
 async function openTasks() {
@@ -249,7 +255,7 @@ describe("task cells", () => {
     await openTaskFile();
     const panel = screen.getByRole("region", { name: "Bulk edit" });
     for (const f of ["input", "mode", "delay"]) {
-      fireEvent.change(within(panel).getByRole("combobox", { name: /Field/ }), { target: { value: f } });
+      pickOption(within(panel).getByRole("combobox", { name: /Field/ }), f);
       const input = within(panel).getByLabelText("New value") as HTMLInputElement;
       expect(input.type).toBe("text");
       fireEvent.change(input, { target: { value: "box logo" } });
@@ -270,7 +276,7 @@ describe("sites", () => {
     backend({ "t.csv": taskFile([task()]) });
     await openTaskFile();
     expect(options(cell(1, "site"))).toEqual(["kith.com", "shop.topps.com", "Add site…"]);
-    fireEvent.change(cell(1, "site"), { target: { value: "\u0000add" } });
+    pickOption(cell(1, "site"), "Add site…");
     const panel = screen.getByRole("region", { name: "New site" });
     fireEvent.change(within(panel).getByRole("textbox"), { target: { value: "  new.shop  " } });
     fireEvent.click(within(panel).getByRole("button", { name: "Add" }));
@@ -303,6 +309,20 @@ describe("sites", () => {
     expect(disk.get(`${ROOT}\\task\\a.csv`)).toBe(taskFile([task({ site: "eu.kith.com" }), task({ site: "shop.topps.com" })]));
     expect(disk.get(`${ROOT}\\task\\b.csv`)).toBe(taskFile([task({ site: "eu.kith.com" })]));
     expect(setSites).toHaveBeenLastCalledWith(["eu.kith.com", "shop.topps.com"]);
+  });
+
+  it("renaming a site moves its note, without replacing a note already under the new name", async () => {
+    vi.mocked(getSiteNotes).mockResolvedValue({ "kith.com": "Late drops", "shop.topps.com": "Keep me" });
+    backend({ "a.csv": taskFile([task()]) });
+    await openTasks();
+    fireEvent.click(btn("Settings"));
+    const sites = screen.getByRole("region", { name: "Sites" });
+    fireEvent.click(within(sites).getByRole("button", { name: "Rename kith.com" }));
+    fireEvent.change(within(sites).getByLabelText("New name for kith.com"), { target: { value: "eu.kith.com" } });
+    fireEvent.click(within(sites).getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(setSiteNotes).toHaveBeenLastCalledWith({ "eu.kith.com": "Late drops", "shop.topps.com": "Keep me" }),
+    );
   });
 
   it("a file with other unsaved changes gets the rename added to them, not saved", async () => {
@@ -391,7 +411,7 @@ describe("editing task files", () => {
     fireEvent.click(screen.getByRole("rowheader", { name: "Row 2" }));
     fireEvent.click(btn("Move / copy to task file"));
     const panel = screen.getByRole("region", { name: "Move or copy to task file" });
-    fireEvent.change(within(panel).getByRole("combobox"), { target: { value: `${ROOT}\\task\\b.csv` } });
+    pickOption(within(panel).getByRole("combobox"), `${ROOT}\\task\\b.csv`);
     fireEvent.click(within(panel).getByRole("button", { name: /^Move/ }));
     expect(status()).toContain("Moved 1 task to b (not saved yet).");
     const changes = screen.getByRole("region", { name: "Unsaved changes" });

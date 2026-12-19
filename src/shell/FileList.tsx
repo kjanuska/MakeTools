@@ -47,6 +47,7 @@ export interface FileMarker {
 
 export function FileList(props: Props) {
   const { dir, files, error, columns, selectedPath, onSelect, onRefresh, onNew, creating, marker, menuFor, renaming, count } = props;
+  const [query, setQuery] = useState("");
   const [menu, setMenu] = useState<{ file: FileEntry; x: number; y: number } | null>(null);
   const menuContent = menu && menuFor?.(menu.file);
 
@@ -63,10 +64,22 @@ export function FileList(props: Props) {
     setMenu({ file, x, y });
   }
 
+  const q = query.trim().toLowerCase();
+  // Filtering only changes what's drawn; a file being renamed stays visible.
+  const shown = files && q ? files.filter((f) => f.path === renaming?.path || displayName(f.name).toLowerCase().includes(q)) : files;
+
   return (
     <section className="file-list" aria-label="Files">
       <div className="file-list-head">
-        <span />
+        <input
+          type="search"
+          className="file-search"
+          aria-label="Search files"
+          placeholder="Search"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          spellCheck={false}
+        />
         {onNew && <button onClick={onNew}>New</button>}
         <button onClick={onRefresh}>Refresh</button>
       </div>
@@ -81,14 +94,15 @@ export function FileList(props: Props) {
         </p>
       )}
       {files && files.length === 0 && !creating && <p className="muted">No files.</p>}
-      {files && files.length > 0 && (
+      {files && files.length > 0 && shown?.length === 0 && <p className="muted">No files match.</p>}
+      {shown && shown.length > 0 && (
         <>
           <div className="file-list-columns">
             <span>{columns.name}</span>
             <span>{columns.count}</span>
           </div>
           <ul>
-            {files.map((f) => {
+            {shown.map((f) => {
               const m = marker?.(f);
               const c = count?.(f);
               const notes = [m?.modified && "unsaved changes", m?.invalid && "has errors"].filter(Boolean).join(", ");

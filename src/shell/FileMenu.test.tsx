@@ -16,6 +16,8 @@ vi.mock("../lib/settings", () => ({
   getShortcutOverrides: vi.fn(async () => ({})),
   setShortcutOverrides: vi.fn(async () => {}),
   getSites: vi.fn(),
+  getSiteNotes: vi.fn(async () => ({})),
+  setSiteNotes: vi.fn(async () => {}),
   setSites: vi.fn(async () => {}),
   getLogsPath: vi.fn(async () => null),
   setLogsPath: vi.fn(async () => {}),
@@ -26,7 +28,7 @@ vi.mock("../lib/dialogs", () => ({
   askSaveDiscardCancel: vi.fn(),
   showMessage: vi.fn(),
 }));
-vi.mock("../lib/window", () => ({ guardWindowClose: vi.fn() }));
+vi.mock("../lib/window", () => ({ guardWindowClose: vi.fn(), appReady: vi.fn(async () => {}) }));
 
 const ROOT = "C:\\Makebot";
 const P = (name: string) => `${ROOT}\\proxy\\${name}`;
@@ -154,6 +156,31 @@ describe("proxy file right-click menu", () => {
     rightClick("wealth.txt");
     expect(screen.getByText("Save or discard its changes first.")).toBeTruthy();
     expect(["Duplicate", "Rename…", "Delete…"].map((n) => menuItem(n).disabled)).toEqual([true, true, true]);
+  });
+});
+
+describe("file search", () => {
+  const search = () => files().getByRole("searchbox", { name: "Search files" }) as HTMLInputElement;
+
+  it("filters by name ignoring case and spaces, clears, says when nothing matches", async () => {
+    backend({ "Wealth.txt": A, "other.txt": B });
+    await showProxies();
+    fireEvent.change(search(), { target: { value: "  WEAL " } });
+    expect(fileNames()).toEqual(["Wealth"]);
+    fireEvent.change(search(), { target: { value: "zzz" } });
+    expect(fileNames()).toEqual([]);
+    expect(files().getByText("No files match.")).toBeTruthy();
+    fireEvent.change(search(), { target: { value: "" } });
+    expect(fileNames()).toEqual(["Wealth", "other"]);
+  });
+
+  it("clears when switching tabs", async () => {
+    backend({ "wealth.txt": A }, {}, { "profile\\25.csv": `${PROFILE_HEADER}\r\n${profile("1")}\r\n` });
+    await showProxies();
+    fireEvent.change(search(), { target: { value: "wea" } });
+    fireEvent.click(screen.getByRole("button", { name: "Profiles" }));
+    await files().findByRole("button", { name: fileItem("25.csv") });
+    expect(search().value).toBe("");
   });
 });
 

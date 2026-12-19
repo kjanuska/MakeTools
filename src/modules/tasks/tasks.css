@@ -104,11 +104,7 @@ button.link.error {
 }
 
 .size-toggle {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-  text-align: left;
+  flex: none;
 }
 
 .size-picker > .cell {
@@ -131,8 +127,6 @@ button.link.error {
 
 .size-menu label {
   display: block;
-  padding: 2px 4px;
-  cursor: pointer;
 }
 
 .size-menu label:hover {
@@ -143,4 +137,34 @@ button.link.error {
   margin-top: 4px;
   padding-top: 6px;
   border-top: 1px solid var(--border);
+}
+
+/* Site notes: between the sticky header and the builder. */
+.site-notes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  margin-bottom: 12px;
+}
+
+.site-note {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1 1 280px;
+  max-width: 480px;
+}
+
+.site-note.site-note-empty {
+  flex: 0 0 auto;
+}
+
+.site-note label {
+  font-weight: 600;
+  font-size: 0.9em;
+}
+
+.site-note textarea {
+  resize: vertical;
+  font: inherit;
 }

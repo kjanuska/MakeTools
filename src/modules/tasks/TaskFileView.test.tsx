@@ -1,4 +1,5 @@
 /// <reference types="node" />
+import { optionLabels, pickOption } from "../../test/pickOption";
 import { fileItem } from "../../test/fileList";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import fs from "node:fs";
@@ -7,7 +8,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import App from "../../App";
 import { askSaveDiscardCancel, confirmAction, showMessage } from "../../lib/dialogs";
 import { TASK_COL as C } from "../../lib/formats/tasks";
-import { getMakebotPath, getSites } from "../../lib/settings";
+import { getMakebotPath, getSiteNotes, getSites, setSiteNotes } from "../../lib/settings";
 import { guardWindowClose } from "../../lib/window";
 import { backend, H, ROOT, task, taskFile } from "./testing";
 
@@ -17,6 +18,8 @@ vi.mock("../../lib/settings", () => ({
   getShortcutOverrides: vi.fn(async () => ({})),
   setShortcutOverrides: vi.fn(async () => {}),
   getSites: vi.fn(),
+  getSiteNotes: vi.fn(async () => ({})),
+  setSiteNotes: vi.fn(async () => {}),
   setSites: vi.fn(async () => {}),
   getLogsPath: vi.fn(async () => null),
   setLogsPath: vi.fn(async () => {}),
@@ -27,7 +30,7 @@ vi.mock("../../lib/dialogs", () => ({
   askSaveDiscardCancel: vi.fn(),
   showMessage: vi.fn(),
 }));
-vi.mock("../../lib/window", () => ({ guardWindowClose: vi.fn() }));
+vi.mock("../../lib/window", () => ({ guardWindowClose: vi.fn(), appReady: vi.fn(async () => {}) }));
 
 beforeEach(() => {
   vi.mocked(getMakebotPath).mockResolvedValue(ROOT);
@@ -40,7 +43,8 @@ const btn = (name: string) => screen.getByRole("button", { name }) as HTMLButton
 const tab = (name: string) => fireEvent.click(screen.getByRole("tab", { name }));
 const status = () => screen.getByRole("status").textContent ?? "";
 const field = (label: string) => screen.getByLabelText(label) as HTMLInputElement;
-const set = (label: string, value: string) => fireEvent.change(field(label), { target: { value } });
+const set = (label: string, value: string) =>
+  field(label).getAttribute("role") === "combobox" ? pickOption(field(label), value) : fireEvent.change(field(label), { target: { value } });
 /** Cells of a table row: the row's heading, then its cells. */
 const cells = (r: Element) => [...r.querySelectorAll("th, td")].map((t) => t.textContent);
 /** Body rows of a counts table as [value, tasks, share], or [value, now, new, share] while comparing. */
@@ -221,6 +225,25 @@ describe("task builder", () => {
     expect(btn("Save").disabled).toBe(false);
   });
 
+  it("shares can be entered as numbers of tasks, and switching changes nothing", async () => {
+    backend({ "b.csv": taskFile([task(), task({ name: "2", input: "other", proxy: "us" })]) });
+    await openFile("b.csv");
+    const mode = screen.getByLabelText("Enter shares as") as HTMLSelectElement;
+    fireEvent.change(mode, { target: { value: "tasks" } });
+    expect(field("Input 1 tasks").value).toBe("3");
+    expect(field("Input 2 tasks").value).toBe("1");
+    expect(status()).not.toContain("Unsaved changes");
+    // Typed counts that don't add up to the total (4) are an error in tasks.
+    set("Input 1 tasks", "2");
+    expect(btn("Save").disabled).toBe(true);
+    expect(screen.getByText("Input tasks must add up to the total tasks.")).toBeTruthy();
+    expect(screen.getByText("Total 3 of 4 tasks (must be 4)")).toBeTruthy();
+    set("Input 2 tasks", "2");
+    expect(btn("Save").disabled).toBe(false);
+    fireEvent.change(mode, { target: { value: "percent" } });
+    expect(field("Input 1 %").value).toBe("50");
+  });
+
   it("Ctrl+S saves the build too", async () => {
     const { disk, saves } = backend({ "k.csv": taskFile([task({ name: "1" })]) });
     await openFile("k.csv");
@@ -264,8 +287,8 @@ describe("task builder: field editors", () => {
     const label = "Mode for input 1 1";
     fireEvent.click(screen.getByLabelText(label));
     const editor = screen.getByRole("dialog", { name: `Edit ${label}` });
-    fireEvent.change(within(editor).getByLabelText("Add part"), { target: { value: "wait" } });
-    fireEvent.change(within(editor).getByLabelText("Add part"), { target: { value: "stuck" } });
+    pickOption(within(editor).getByLabelText("Add part"), "wait");
+    pickOption(within(editor).getByLabelText("Add part"), "stuck");
     const chips = () => [...screen.getByLabelText(label).querySelectorAll(".chip")].map((c) => c.textContent);
     expect(chips()).toEqual(["preload", "wait", "stuck"]);
     fireEvent.click(within(editor).getByRole("button", { name: "Move stuck left" }));
@@ -281,8 +304,8 @@ describe("task builder: field editors", () => {
     backend({ "b.csv": taskFile([task()]) });
     await openFile("b.csv");
     fireEvent.click(screen.getByLabelText("Mode for input 1 1"));
-    const options = within(screen.getByLabelText("Add part")).getAllByRole("option").map((o) => o.textContent);
-    expect(options.slice(1)).toEqual([
+    const options = optionLabels(screen.getByLabelText("Add part"));
+    expect(options).toEqual([
       "preload", "direct", "safe", "fast", "human", "wait", "pause", "login", "stuck",
       "shoppay", "lite", "store", "free", "cod", "paypal", "monitor",
     ]);
@@ -323,6 +346,29 @@ describe("task builder: field editors", () => {
     fireEvent.click(btn("Save"));
     await waitFor(() => expect(saves()).toHaveLength(1));
     expect(disk.get(`${ROOT}\\task\\b.csv`)).toBe(taskFile([task({ name: "1", size: "4&8.5&9" })]));
+  });
+
+  it("size: shift-click ticks or unticks a range from the last click, once", async () => {
+    const { disk, saves } = backend({ "b.csv": taskFile([task({ name: "1", size: "9" })]) });
+    await openFile("b.csv");
+    fireEvent.click(screen.getByLabelText(SIZE));
+    const box = (name: string) => sizeMenu().getByRole("checkbox", { name });
+    tick("5");
+    fireEvent.click(box("7"), { shiftKey: true });
+    expect(shown()).toBe("5, 5.5, 6, 6.5, 7, 9");
+    // Unticking from the anchor, high to low.
+    fireEvent.click(box("6"));
+    fireEvent.click(box("5"), { shiftKey: true });
+    expect(shown()).toBe("6.5, 7, 9");
+    // Closing forgets the anchor: shift-click is then a plain click.
+    fireEvent.mouseDown(document.body);
+    fireEvent.click(screen.getByLabelText(SIZE));
+    fireEvent.click(box("12"), { shiftKey: true });
+    expect(shown()).toBe("6.5, 7, 9, 12");
+    fireEvent.mouseDown(document.body);
+    fireEvent.click(btn("Save"));
+    await waitFor(() => expect(saves()).toHaveLength(1));
+    expect(disk.get(`${ROOT}\\task\\b.csv`)).toBe(taskFile([task({ name: "1", size: "6.5&7&9&12" })]));
   });
 
   it("size: Custom is free text, and stays a text box while a list of sizes is typed", async () => {
@@ -776,5 +822,25 @@ describe("task builder: unsaved edits stay until saved or discarded", () => {
     expect(await onClose()).toBe(true);
     expect(saves()).toHaveLength(1);
     await waitFor(() => expect(changeItems()).toHaveLength(0));
+  });
+});
+
+describe("site notes", () => {
+  it("shows one labelled note per site, editable, saved on their own", async () => {
+    vi.mocked(getSiteNotes).mockResolvedValue({ "kith.com": "Can drop late" });
+    backend({ "n.csv": taskFile([task(), task({ site: "shop.topps.com" })]) });
+    await openFile("n.csv");
+    const note = (await screen.findByLabelText("kith.com")) as HTMLTextAreaElement;
+    expect(note.value).toBe("Can drop late");
+    // A site without a note starts as a compact button.
+    fireEvent.click(btn("Add note for shop.topps.com"));
+    fireEvent.change(screen.getByLabelText("shop.topps.com"), { target: { value: "Line 1\nLine 2" } });
+    await waitFor(() =>
+      expect(setSiteNotes).toHaveBeenLastCalledWith({ "kith.com": "Can drop late", "shop.topps.com": "Line 1\nLine 2" }),
+    );
+    // Not part of the file: it isn't unsaved.
+    expect(status()).not.toMatch(/Unsaved/);
+    fireEvent.change(note, { target: { value: "" } });
+    await waitFor(() => expect(setSiteNotes).toHaveBeenLastCalledWith({ "shop.topps.com": "Line 1\nLine 2" }));
   });
 });
