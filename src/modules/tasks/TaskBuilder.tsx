@@ -20,6 +20,9 @@ import {
   newInput,
   planErrors,
   planTotal,
+  inputTaskCounts,
+  fieldMarginals,
+  countToPercent,
   SPLIT_FIELDS,
   type Breakdown,
   type BuildPlan,
@@ -120,9 +123,22 @@ const evenPercents = (n: number): number[] => Array.from({ length: n }, () => 10
 const isEven = (percents: readonly number[]) =>
   percents.length > 0 && percents.every((p) => Math.abs(p - 100 / percents.length) < 0.01);
 
-function SumNote({ percents }: { percents: number[] }) {
+/** How a list shows its shares: as tasks out of `base` (with the generated `counts` when the shares add up), or as %s. */
+type Quantity = { base: number; counts: number[] | null };
+
+const sumsTo100 = (percents: readonly number[]) => Math.abs(sum(percents) - 100) < 1e-6;
+
+function SumNote({ percents, quantity }: { percents: number[]; quantity?: Quantity }) {
   const total = sum(percents);
-  const ok = Math.abs(total - 100) < 1e-6;
+  const ok = sumsTo100(percents);
+  if (quantity) {
+    const n = round2((total * quantity.base) / 100);
+    return (
+      <span className={ok ? "muted" : "error"}>
+        {ok ? `Total ${quantity.base} tasks` : `Total ${n} of ${quantity.base} tasks (must be ${quantity.base})`}
+      </span>
+    );
+  }
   return <span className={ok ? "muted" : "error"}>{ok ? "Total 100%" : `Total ${round2(total)}% (must be 100%)`}</span>;
 }
 
@@ -138,8 +154,11 @@ function PercentList<T extends { percent: number }>({
   newItem,
   renderItem,
   renderAfter,
+  quantity,
 }: {
   items: T[];
+  /** Show and edit the shares as whole tasks instead of %s (only when there is a base to count from). */
+  quantity?: Quantity;
   /** Names the list for screen readers and the buttons, e.g. "Proxy Group (all inputs)". */
   label: string;
   onChange: (items: T[]) => void;
@@ -164,6 +183,10 @@ function PercentList<T extends { percent: number }>({
    */
   const [saved, setSaved] = useState<(number | null)[] | null>(null);
   const spread = (list: T[]) => (even ? list.map((x, i) => ({ ...x, percent: evenPercents(list.length)[i] })) : list);
+  // The generated count when the shares add up (so it matches the rows), else the share of the base as typed.
+  const exact = quantity?.counts && sumsTo100(items.map((x) => x.percent));
+  const taskCount = (percent: number, i: number) =>
+    exact ? quantity!.counts![i] : (percent * quantity!.base) / 100;
   const setAt = (i: number) => (part: Partial<T>) => onChange(items.map((x, j) => (j === i ? { ...x, ...part } : x)));
 
   return (
@@ -172,13 +195,28 @@ function PercentList<T extends { percent: number }>({
         <div className="percent-item" key={k.ids[i]}>
           <div className="split-row">
             {renderItem(item, i, setAt(i))}
-            <NumberInput
-              label={`${label} ${i + 1} %`}
-              value={item.percent}
-              disabled={even}
-              onChange={(percent) => setAt(i)({ percent } as Partial<T>)}
-            />
-            <span className="muted">%</span>
+            {quantity ? (
+              <>
+                <NumberInput
+                  label={`${label} ${i + 1} tasks`}
+                  value={taskCount(item.percent, i)}
+                  step={1}
+                  disabled={even}
+                  onChange={(n) => setAt(i)({ percent: countToPercent(n, quantity.base) } as Partial<T>)}
+                />
+                <span className="muted">tasks</span>
+              </>
+            ) : (
+              <>
+                <NumberInput
+                  label={`${label} ${i + 1} %`}
+                  value={item.percent}
+                  disabled={even}
+                  onChange={(percent) => setAt(i)({ percent } as Partial<T>)}
+                />
+                <span className="muted">%</span>
+              </>
+            )}
             <button
               className="remove"
               aria-label={`Remove ${label} ${i + 1}`}
@@ -226,7 +264,7 @@ function PercentList<T extends { percent: number }>({
           />{" "}
           Distribute evenly
         </label>
-        <SumNote percents={items.map((x) => x.percent)} />
+        <SumNote percents={items.map((x) => x.percent)} quantity={quantity} />
       </div>
     </div>
   );
@@ -238,10 +276,12 @@ function SplitEditor({
   ctx,
   type,
   label,
+  quantity,
   onChange,
 }: {
   field: SplitField;
   split: Split;
+  quantity?: Quantity;
   ctx: TaskContext;
   type: CellType<TaskContext>;
   label: string;
@@ -251,6 +291,7 @@ function SplitEditor({
     <PercentList
       items={split}
       label={label}
+      quantity={quantity}
       onChange={onChange}
       newItem={() => ({ value: field === "size" ? DEFAULT_SIZE : "", percent: 0 })}
       renderItem={(p, i, set) =>
@@ -285,10 +326,17 @@ function SplitCard({ field, extra, children }: { field: SplitField; extra?: Reac
 }
 
 /** A split in a few words, e.g. "isp 50%, dc 50%" (just the value when it has all of it). */
-function briefSplit(split: Split): string {
+function briefSplit(split: Split, quantity?: Quantity): string {
   const name = (v: string) => (v === "" ? "(empty)" : v);
   if (split.length === 1) return name(split[0].value);
-  return split.map((p) => `${name(p.value)} ${Number.isFinite(p.percent) ? round2(p.percent) : "?"}%`).join(", ");
+  const exact = quantity?.counts && sumsTo100(split.map((p) => p.percent));
+  return split
+    .map((p, i) => {
+      if (!Number.isFinite(p.percent)) return `${name(p.value)} ?`;
+      if (quantity) return `${name(p.value)} ${exact ? quantity.counts![i] : round2((p.percent * quantity.base) / 100)}`;
+      return `${name(p.value)} ${round2(p.percent)}%`;
+    })
+    .join(", ");
 }
 
 /**
@@ -301,9 +349,12 @@ function InputSplits({
   ctx,
   typeOf,
   defaultOpen,
+  quantities,
   onChange,
 }: {
   input: InputPlan;
+  /** Per field, how to show its shares as tasks; none for %s. */
+  quantities?: Partial<Record<SplitField, Quantity>>;
   index: number;
   ctx: TaskContext;
   typeOf: (f: SplitField) => CellType<TaskContext>;
@@ -312,7 +363,7 @@ function InputSplits({
 }) {
   const [open, setOpen] = useState(defaultOpen);
   const name = input.input.trim() ? `"${input.input.trim()}"` : `input ${index + 1}`;
-  const brief = SPLIT_FIELDS.map((f) => `${FIELD_LABELS[f]}: ${briefSplit(input.splits[f])}`).join(" · ");
+  const brief = SPLIT_FIELDS.map((f) => `${FIELD_LABELS[f]}: ${briefSplit(input.splits[f], quantities?.[f])}`).join(" · ");
   return (
     <div className="input-splits">
       <button
@@ -340,6 +391,7 @@ function InputSplits({
                 split={input.splits[f]}
                 ctx={ctx}
                 type={typeOf(f)}
+                quantity={quantities?.[f]}
                 label={`${FIELD_LABELS[f]} for input ${index + 1}`}
                 onChange={(sp) => onChange({ ...input.splits, [f]: sp })}
               />
@@ -445,7 +497,20 @@ export function TaskBuilder({ initial, actionsSlot, ctx, ui, before, onDraft }: 
   const setSplits = (k: number, splits: InputPlan["splits"]) =>
     setPlan((p) => ({ ...p, inputs: p.inputs.map((x, j) => (j === k ? { ...x, splits } : x)) }));
 
-  const errors = useMemo(() => planErrors(plan, ctx), [plan, ctx]);
+  // Shares as %s or as tasks. Only a way to show and edit them: the plan keeps %s.
+  const [byTasks, setByTasks] = useState(false);
+  const errors = useMemo(() => planErrors(plan, ctx, byTasks), [plan, ctx, byTasks]);
+  // The generated tasks per input and per field value, for showing the shares as tasks.
+  const generated = useMemo(() => {
+    if (!byTasks) return null;
+    const ok = (ps: readonly number[]) => ps.every((p) => Number.isFinite(p) && p >= 0);
+    if (!ok(plan.inputs.map((i) => i.percent))) return { inputs: null, fields: null };
+    const inputs = inputTaskCounts(plan);
+    const fields = SPLIT_FIELDS.map((f) =>
+      plan.inputs.every((i) => ok(i.splits[f].map((p) => p.percent))) ? fieldMarginals(plan, inputs, f) : null,
+    );
+    return { inputs, fields };
+  }, [plan, byTasks]);
   const rows = useMemo(() => (errors.length ? null : generateRows(plan)), [plan, errors]);
   const after = useMemo(() => (rows ? breakdown(rows, ctx) : null), [rows, ctx]);
 
@@ -457,6 +522,16 @@ export function TaskBuilder({ initial, actionsSlot, ctx, ui, before, onDraft }: 
     return t.kind === "select" ? { ...t, add: undefined } : t;
   };
   const total = planTotal(plan);
+  // A list can only count tasks when it has some to count from; otherwise it stays in %s.
+  const inputQuantity: Quantity | undefined =
+    byTasks && Number.isFinite(total) && total > 0 ? { base: total, counts: generated?.inputs ?? null } : undefined;
+  const splitQuantities = (k: number) => {
+    const base = generated?.inputs?.[k];
+    if (!byTasks || !base) return undefined;
+    return Object.fromEntries(
+      SPLIT_FIELDS.map((f, fi) => [f, { base, counts: generated?.fields?.[fi]?.[k] ?? null }]),
+    ) as Partial<Record<SplitField, Quantity>>;
+  };
   const changed = !!after && JSON.stringify(after) !== JSON.stringify(before);
   const problemsRef = useRef<HTMLUListElement>(null);
   const onDraftRef = useRef(onDraft);
@@ -526,11 +601,27 @@ export function TaskBuilder({ initial, actionsSlot, ctx, ui, before, onDraft }: 
           <h3>
             <span className="step">2</span> Inputs
           </h3>
-          <p className="muted">What share of the total tasks each input gets, and how each input's tasks are split.</p>
+          <p className="muted">
+            {byTasks
+              ? "How many of the total tasks each input gets, and how many of each input's tasks go to each value."
+              : "What share of the total tasks each input gets, and how each input's tasks are split."}
+          </p>
+          <label className="builder-row">
+            <span>Enter shares as</span>
+            <select
+              aria-label="Enter shares as"
+              value={byTasks ? "tasks" : "percent"}
+              onChange={(e) => setByTasks(e.target.value === "tasks")}
+            >
+              <option value="percent">Percentages</option>
+              <option value="tasks">Number of tasks</option>
+            </select>
+          </label>
           <div className="builder-card input-card">
             <PercentList<InputPlan>
               items={plan.inputs}
               label="Input"
+              quantity={inputQuantity}
               onChange={(inputs) => setPlan((p) => ({ ...p, inputs }))}
               newItem={() => newInput(plan.inputs[plan.inputs.length - 1])}
               renderItem={(input, k, set) => (
@@ -551,6 +642,7 @@ export function TaskBuilder({ initial, actionsSlot, ctx, ui, before, onDraft }: 
                   typeOf={typeOf}
                   // A new input opens to be filled in; a lone input is open from the start.
                   defaultOpen={added || initial.inputs.length === 1}
+                  quantities={splitQuantities(k)}
                   onChange={(splits) => setSplits(k, splits)}
                 />
               )}
