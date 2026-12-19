@@ -19,6 +19,7 @@ import type { ConfirmOverwrite, TableStore } from "../../lib/table/store";
 import { LoadingNote, LoadingPanel, useFileLoad } from "../LoadingPanel";
 import { BackupsMenu } from "./BackupsMenu";
 import { useFileActions } from "./useFileActions";
+import { Dropdown } from "../Dropdown";
 import { Cell } from "./cells";
 import { VirtualBody, type VirtualHandle } from "./VirtualBody";
 import type { CellType, TableUI } from "./types";
@@ -192,8 +193,9 @@ export function TableEditor<Ctx>({ file, store, ui, confirmOverwrite, onSaved, f
   /** Up/Down/Enter move to the same column in the next or previous row. */
   const onCellKey = useCallback((e: KeyboardEvent<HTMLElement>, rowIndex: number, col: number) => {
     const el = e.currentTarget as HTMLInputElement;
-    // Dropdowns and spin buttons use Up/Down themselves.
-    const ownsArrows = el.tagName === "SELECT" || el.type === "number";
+    // Spin buttons use Up/Down themselves. A closed dropdown doesn't (Alt+Down opens
+    // it), and an open one handles its keys without passing them here.
+    const ownsArrows = el.type === "number";
     let delta = 0;
     if (e.key === "Enter") delta = e.shiftKey ? -1 : 1;
     else if (!ownsArrows && e.key === "ArrowDown") delta = 1;
@@ -653,19 +655,15 @@ function BulkEditPanel<Ctx>({
       <strong>Bulk edit</strong>
       <label>
         Field{" "}
-        <select
+        <Dropdown
+          aria-label="Field"
           value={fields[col]}
-          onChange={(e) => {
-            setCol(fields.indexOf(e.target.value));
+          options={fields.map((f) => ({ value: f, label: f }))}
+          onChange={(f) => {
+            setCol(fields.indexOf(f));
             onValue("");
           }}
-        >
-          {fields.map((f) => (
-            <option key={f} value={f}>
-              {f}
-            </option>
-          ))}
-        </select>
+        />
       </label>
       <label>
         New value{" "}
@@ -825,14 +823,14 @@ function TransferPanel({
     <section className="action-panel" aria-label={`Move or copy to ${labels.file}`}>
       <label>
         To {labels.file}{" "}
-        <select autoFocus value={targetPath} onChange={(e) => setTargetPath(e.target.value)}>
-          <option value="">Choose…</option>
-          {targets.map((g) => (
-            <option key={g.path} value={g.path}>
-              {displayName(g.name)}
-            </option>
-          ))}
-        </select>
+        <Dropdown
+          autoFocus
+          aria-label={`To ${labels.file}`}
+          value={targetPath}
+          placeholder="Choose…"
+          options={[{ value: "", label: "Choose…" }, ...targets.map((g) => ({ value: g.path, label: displayName(g.name) }))]}
+          onChange={setTargetPath}
+        />
       </label>
       <button disabled={!target || count === 0} onClick={() => go("copy")}>
         Copy {rows}

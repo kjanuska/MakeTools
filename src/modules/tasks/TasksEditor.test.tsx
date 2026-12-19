@@ -1,4 +1,5 @@
 import { fileItem } from "../../test/fileList";
+import { optionLabels, pickOption } from "../../test/pickOption";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import App from "../../App";
@@ -34,10 +35,13 @@ beforeEach(() => {
 
 const cell = (n: number, field: string) => screen.getByLabelText(`Row ${n} ${field}`) as HTMLInputElement;
 const td = (n: number, field: string) => cell(n, field).closest("td")!;
-const type = (n: number, field: string, value: string) => fireEvent.change(cell(n, field), { target: { value } });
+const type = (n: number, field: string, value: string) =>
+  cell(n, field).getAttribute("role") === "combobox"
+    ? pickOption(cell(n, field), value)
+    : fireEvent.change(cell(n, field), { target: { value } });
 const btn = (name: string) => screen.getByRole("button", { name }) as HTMLButtonElement;
 const status = () => screen.getByRole("status").textContent ?? "";
-const options = (el: HTMLElement) => within(el).getAllByRole("option").map((o) => o.textContent);
+const options = (el: HTMLElement) => optionLabels(el);
 const extra = (n: number, header: string) => screen.getByLabelText(`Row ${n} ${header}`);
 
 async function openTasks() {
@@ -249,7 +253,7 @@ describe("task cells", () => {
     await openTaskFile();
     const panel = screen.getByRole("region", { name: "Bulk edit" });
     for (const f of ["input", "mode", "delay"]) {
-      fireEvent.change(within(panel).getByRole("combobox", { name: /Field/ }), { target: { value: f } });
+      pickOption(within(panel).getByRole("combobox", { name: /Field/ }), f);
       const input = within(panel).getByLabelText("New value") as HTMLInputElement;
       expect(input.type).toBe("text");
       fireEvent.change(input, { target: { value: "box logo" } });
@@ -270,7 +274,7 @@ describe("sites", () => {
     backend({ "t.csv": taskFile([task()]) });
     await openTaskFile();
     expect(options(cell(1, "site"))).toEqual(["kith.com", "shop.topps.com", "Add site…"]);
-    fireEvent.change(cell(1, "site"), { target: { value: "\u0000add" } });
+    pickOption(cell(1, "site"), "Add site…");
     const panel = screen.getByRole("region", { name: "New site" });
     fireEvent.change(within(panel).getByRole("textbox"), { target: { value: "  new.shop  " } });
     fireEvent.click(within(panel).getByRole("button", { name: "Add" }));
@@ -391,7 +395,7 @@ describe("editing task files", () => {
     fireEvent.click(screen.getByRole("rowheader", { name: "Row 2" }));
     fireEvent.click(btn("Move / copy to task file"));
     const panel = screen.getByRole("region", { name: "Move or copy to task file" });
-    fireEvent.change(within(panel).getByRole("combobox"), { target: { value: `${ROOT}\\task\\b.csv` } });
+    pickOption(within(panel).getByRole("combobox"), `${ROOT}\\task\\b.csv`);
     fireEvent.click(within(panel).getByRole("button", { name: /^Move/ }));
     expect(status()).toContain("Moved 1 task to b (not saved yet).");
     const changes = screen.getByRole("region", { name: "Unsaved changes" });
