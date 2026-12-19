@@ -7,15 +7,20 @@ export interface AvailableUpdate {
   notes: string;
   /** The full release notes on GitHub, if the release links them. */
   notesUrl: string | null;
-  /** Downloads, installs and restarts. Progress is 0–1, or null if the size is unknown. */
-  install(onProgress: (fraction: number | null) => void): Promise<void>;
+  /** Downloads the installer. Progress is 0–1, or null if the size is unknown. */
+  download(onProgress: (fraction: number | null) => void): Promise<void>;
+  /** Installs what `download` fetched and restarts. On Windows the installer closes the app. */
+  install(): Promise<void>;
 }
 
 // The last line of the release notes links the full notes (scripts/release-lib.mjs).
 const FULL_NOTES_LINE = /(?:^|\n)\s*Full release notes: (https:\/\/github\.com\/\S+)\s*$/;
 
 /** Splits the trailing "Full release notes: <url>" line off the notes. */
-export function splitNotes(body: string | undefined): { notes: string; notesUrl: string | null } {
+export function splitNotes(body: string | undefined): {
+  notes: string;
+  notesUrl: string | null;
+} {
   const text = body?.trim() ?? "";
   const m = FULL_NOTES_LINE.exec(text);
   if (!m) return { notes: text, notesUrl: null };
@@ -34,10 +39,10 @@ export async function findUpdate(): Promise<AvailableUpdate | null> {
   return {
     version: update.version,
     ...splitNotes(update.body),
-    async install(onProgress) {
+    async download(onProgress) {
       let total: number | undefined;
       let done = 0;
-      await update.downloadAndInstall((e) => {
+      await update.download((e) => {
         if (e.event === "Started") {
           total = e.data.contentLength;
           onProgress(total ? 0 : null);
@@ -46,6 +51,9 @@ export async function findUpdate(): Promise<AvailableUpdate | null> {
           onProgress(total ? Math.min(1, done / total) : null);
         }
       });
+    },
+    async install() {
+      await update.install();
       // On Windows the installer usually closes the app before this point.
       await relaunch();
     },

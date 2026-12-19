@@ -2,21 +2,42 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { askUpdateNow, showMessage } from "../lib/dialogs";
 import { currentVersion, findUpdate, type AvailableUpdate } from "../lib/updater";
+import { UpdateProgressModal } from "./UpdateProgressModal";
 import { UpdateSettings, updateStatusText } from "./UpdateSettings";
 import { updatePrompt, useUpdater } from "./useUpdater";
 
-vi.mock("../lib/updater", () => ({ currentVersion: vi.fn(), findUpdate: vi.fn() }));
-vi.mock("../lib/dialogs", () => ({ askUpdateNow: vi.fn(), showMessage: vi.fn(async () => {}) }));
+vi.mock("../lib/updater", () => ({
+  currentVersion: vi.fn(),
+  findUpdate: vi.fn(),
+}));
+vi.mock("../lib/dialogs", () => ({
+  askUpdateNow: vi.fn(),
+  showMessage: vi.fn(async () => {}),
+}));
 
-type Install = AvailableUpdate["install"];
+type Download = AvailableUpdate["download"];
 
-function update(install = vi.fn<Install>(async () => {})): AvailableUpdate & { install: typeof install } {
-  return { version: "0.1.80", notes: "- Fix A", notesUrl: "https://github.com/a/b/releases/tag/v0.1.80", install };
+function update(
+  download = vi.fn<Download>(async () => {}),
+  install = vi.fn(async () => {}),
+): AvailableUpdate & { download: typeof download; install: typeof install } {
+  return {
+    version: "0.1.80",
+    notes: "- Fix A",
+    notesUrl: "https://github.com/a/b/releases/tag/v0.1.80",
+    download,
+    install,
+  };
 }
 
 function Harness({ beforeInstall }: { beforeInstall: () => Promise<boolean> }) {
   const u = useUpdater(beforeInstall);
-  return <UpdateSettings version={u.version} status={u.status} onCheck={u.checkNow} onInstall={u.installPending} />;
+  return (
+    <>
+      <UpdateSettings version={u.version} status={u.status} onCheck={u.checkNow} onInstall={u.installPending} />
+      <UpdateProgressModal status={u.status} />
+    </>
+  );
 }
 
 beforeEach(() => {
@@ -46,10 +67,20 @@ describe("updateStatusText", () => {
     expect(updateStatusText({ kind: "checking" })).toBe("Checking for updates…");
     expect(updateStatusText({ kind: "latest" })).toBe("You have the latest version.");
     expect(updateStatusText({ kind: "available", version: "0.1.80" })).toBe("Version 0.1.80 is available.");
-    expect(updateStatusText({ kind: "downloading", version: "0.1.80", progress: null })).toBe("Downloading 0.1.80…");
-    expect(updateStatusText({ kind: "downloading", version: "0.1.80", progress: 0.456 })).toBe(
-      "Downloading 0.1.80… 46%",
-    );
+    expect(
+      updateStatusText({
+        kind: "downloading",
+        version: "0.1.80",
+        progress: null,
+      }),
+    ).toBe("Downloading 0.1.80…");
+    expect(
+      updateStatusText({
+        kind: "downloading",
+        version: "0.1.80",
+        progress: 0.456,
+      }),
+    ).toBe("Downloading 0.1.80… 46%");
     expect(updateStatusText({ kind: "error", message: "offline" })).toBe("Couldn't check for updates: offline");
   });
 });
@@ -79,7 +110,9 @@ describe("useUpdater", () => {
     vi.mocked(findUpdate).mockResolvedValue(u);
     vi.mocked(askUpdateNow).mockResolvedValue(false);
     render(<Harness beforeInstall={async () => true} />);
-    const button = await screen.findByRole("button", { name: "Update to 0.1.80" });
+    const button = await screen.findByRole("button", {
+      name: "Update to 0.1.80",
+    });
     expect(u.install).not.toHaveBeenCalled();
     fireEvent.click(button);
     await waitFor(() => expect(u.install).toHaveBeenCalled());
@@ -96,29 +129,76 @@ describe("useUpdater", () => {
     expect(u.install).not.toHaveBeenCalled();
   });
 
-  it("shows download progress", async () => {
+  it("shows a progress bar, then the restarting state before installing", async () => {
     let finish!: () => void;
     const u = update(
-      vi.fn<Install>((onProgress) => {
+      vi.fn<Download>((onProgress) => {
         onProgress(0.5);
         return new Promise<void>((r) => (finish = r));
       }),
+      vi.fn(() => new Promise<void>(() => {})),
     );
     vi.mocked(findUpdate).mockResolvedValue(u);
     vi.mocked(askUpdateNow).mockResolvedValue(true);
     render(<Harness beforeInstall={async () => true} />);
-    expect(await screen.findByText("Downloading 0.1.80… 50%")).toBeTruthy();
-    expect((screen.getByRole("button", { name: "Check for updates" }) as HTMLButtonElement).disabled).toBe(true);
+    const bar = await screen.findByRole("progressbar");
+    expect(bar.getAttribute("aria-valuenow")).toBe("50");
+    expect(screen.getByText("50%")).toBeTruthy();
+    expect(u.install).not.toHaveBeenCalled();
+    expect(
+      (
+        screen.getByRole("button", {
+          name: "Check for updates",
+        }) as HTMLButtonElement
+      ).disabled,
+    ).toBe(true);
     finish();
+    expect((await screen.findByRole("status")).textContent).toContain("restarting");
+    expect(screen.queryByRole("progressbar")).toBeNull();
+    await waitFor(() => expect(u.install).toHaveBeenCalled());
   });
 
-  it("reports a failed install and keeps the update available", async () => {
-    const u = update(vi.fn<Install>(async () => Promise.reject(new Error("bad signature"))));
+  it("has an indeterminate bar without a percentage when the size is unknown", async () => {
+    const u = update(vi.fn<Download>(() => new Promise<void>(() => {})));
+    vi.mocked(findUpdate).mockResolvedValue(u);
+    vi.mocked(askUpdateNow).mockResolvedValue(true);
+    render(<Harness beforeInstall={async () => true} />);
+    const bar = await screen.findByRole("progressbar");
+    expect(bar.hasAttribute("aria-valuenow")).toBe(false);
+    expect(screen.queryByText(/%/)).toBeNull();
+  });
+
+  it("swallows Escape while the modal is open", async () => {
+    const u = update(vi.fn<Download>(() => new Promise<void>(() => {})));
+    vi.mocked(findUpdate).mockResolvedValue(u);
+    vi.mocked(askUpdateNow).mockResolvedValue(true);
+    render(<Harness beforeInstall={async () => true} />);
+    await screen.findByRole("progressbar");
+    const seen = vi.fn();
+    document.addEventListener("keydown", seen);
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    document.removeEventListener("keydown", seen);
+    expect(seen).not.toHaveBeenCalled();
+    expect(screen.getByRole("progressbar")).toBeTruthy();
+  });
+
+  it("shows no modal for Later or a cancelled unsaved prompt", async () => {
+    vi.mocked(findUpdate).mockResolvedValue(update());
+    vi.mocked(askUpdateNow).mockResolvedValue(true);
+    render(<Harness beforeInstall={async () => false} />);
+    await screen.findByRole("button", { name: "Update to 0.1.80" });
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+  });
+
+  it.each(["download", "install"])("closes the modal and reports a failed %s", async (phase) => {
+    const fail = () => Promise.reject(new Error("bad signature"));
+    const u = phase === "download" ? update(vi.fn<Download>(fail)) : update(undefined, vi.fn(fail));
     vi.mocked(findUpdate).mockResolvedValue(u);
     vi.mocked(askUpdateNow).mockResolvedValue(true);
     render(<Harness beforeInstall={async () => true} />);
     await waitFor(() => expect(showMessage).toHaveBeenCalled());
     expect(vi.mocked(showMessage).mock.calls[0][0]).toContain("bad signature");
+    expect(screen.queryByRole("alertdialog")).toBeNull();
     expect(await screen.findByRole("button", { name: "Update to 0.1.80" })).toBeTruthy();
   });
 

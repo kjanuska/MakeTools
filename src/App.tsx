@@ -55,7 +55,8 @@ import { FileList } from "./shell/FileList";
 import { FilePanel } from "./shell/FilePanel";
 import { SettingsPage } from "./shell/SettingsPage";
 import { SitesSettings } from "./shell/SitesSettings";
-import { UpdateSettings, updateStatusText } from "./shell/UpdateSettings";
+import { UpdateProgressModal } from "./shell/UpdateProgressModal";
+import { UpdateSettings } from "./shell/UpdateSettings";
 import { useDiskCounts, useTextCounter, type FileCount } from "./shell/useFileCounts";
 import { plural, useFileMenu } from "./shell/useFileMenu";
 import { useFolders } from "./shell/useFolders";
@@ -633,8 +634,8 @@ export default function App() {
         <strong>Make Tools</strong>
         <span className="topbar-spacer" />
         {error && <span className="error">{error}</span>}
-        {updater.status.kind === "downloading" && <span className="status">{updateStatusText(updater.status)}</span>}
       </header>
+      <UpdateProgressModal status={updater.status} />
       <aside className="sidebar">
         <nav aria-label="Modules">
           {MODULES.map((m) => (
