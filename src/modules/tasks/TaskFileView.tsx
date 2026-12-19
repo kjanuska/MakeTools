@@ -16,6 +16,7 @@ import { BreakdownView } from "./BreakdownView";
 import { breakdown, inferPlan } from "./build";
 import type { TaskContext } from "./schema";
 import type { TaskStore } from "./store";
+import { SiteNotes } from "./SiteNotes";
 import { TaskBuilder } from "./TaskBuilder";
 import { confirmAction } from "../../lib/dialogs";
 
@@ -29,6 +30,9 @@ interface Props {
   onBack: () => void;
   /** Open the raw rows at this row (from the overview search). */
   highlightId?: number;
+  /** Notes per site; null while loading or if they couldn't be loaded (then they can't be edited). */
+  siteNotes?: Record<string, string> | null;
+  onSiteNote?: (site: string, note: string) => void;
 }
 
 type View = "tasks" | "raw";
@@ -160,6 +164,17 @@ export function TaskFileView(props: Props) {
     if (await restore(b)) setBackupsOpen(false);
   }
 
+  const fileSites = readOnly
+    ? summary.by.site.map((s) => s.value)
+    : (draft?.plan ?? plan).inputs.flatMap((i) => i.splits.site.map((p) => p.value));
+  const sitesNotes = (
+    <SiteNotes
+      sites={[...new Set(fileSites.filter((s) => s !== ""))]}
+      notes={props.siteNotes ?? null}
+      onChange={props.onSiteNote ?? (() => {})}
+    />
+  );
+
   return (
     <div className="task-file" style={{ ["--task-head-h" as string]: `${headHeight}px` }}>
       {/* Stays at the top while the builder scrolls: file, tabs, and the Save buttons. */}
@@ -213,9 +228,14 @@ export function TaskFileView(props: Props) {
       {!ready ? (
         <LoadingNote label={displayName(file.name)} />
       ) : readOnly ? (
-        <BreakdownView b={summary} />
+        <>
+          {sitesNotes}
+          <BreakdownView b={summary} />
+        </>
       ) : (
-        <TaskBuilder
+        <>
+          {sitesNotes}
+          <TaskBuilder
           // Starts again whenever the file's rows change (save, discard, restore, raw-row edits) or its
           // draft is dropped; from the draft while there is one, else from the file.
           key={`${ctx.ready}:${docVersion(entry.doc)}:${store.draftEpoch(file.path)}`}
@@ -232,6 +252,7 @@ export function TaskFileView(props: Props) {
             )
           }
         />
+        </>
       )}
     </div>
   );

@@ -73,6 +73,13 @@ All rules live in `src/lib/rules/tasks.ts`, using the same engine and one-line-p
   - **Rename:** first a warning ("This changes the site in N tasks in M files"). Then every task file using it is **updated and saved directly**, each backed up first, with no staging. A file that already has unsaved edits gets the rename added to those edits instead, so the user's unsaved work isn't saved without them.
   - **Remove:** allowed. Tasks that still use the site become invalid and are flagged.
 
+### Site notes
+- Free-text notes per site (e.g. "Complex can drop late", input formatting quirks), shown on a task file's **Tasks** view between the toolbar/status line and "1 Profiles". Not shown in Raw rows.
+- One labelled, multi-line field per distinct site in the file, following the builder's current plan (unsaved edits included); read-only files use their saved rows. A site without a note shows a compact "Add note for <site>" button.
+- Notes are **global per site**, kept in the app's settings (`siteNotes`), so a note shows in every file using the site. They are not in the task CSV, don't mark the file as unsaved, and Discard doesn't touch them.
+- They autosave shortly after typing, and are written before the window closes. If they can't be loaded, they're shown read-only and an error is reported, so existing notes are never overwritten.
+- **Rename** moves the note to the new name (a note already under the new name is kept). **Remove** keeps the note, so it returns if the site is added again.
+
 ### Modes
 A mode is an **ordered list of parts joined with no separator**, e.g. `preload` + `stuck` + `wait` = `preloadstuckwait`.
 - **Editor (task builder only; the raw rows show the mode as plain text):** an ordered multi-select. The chosen parts appear as chips in order. Parts are added from a dropdown (appended at the end), and can be removed or moved left/right.

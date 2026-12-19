@@ -7,7 +7,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import App from "../../App";
 import { askSaveDiscardCancel, confirmAction, showMessage } from "../../lib/dialogs";
 import { TASK_COL as C } from "../../lib/formats/tasks";
-import { getMakebotPath, getSites } from "../../lib/settings";
+import { getMakebotPath, getSiteNotes, getSites, setSiteNotes } from "../../lib/settings";
 import { guardWindowClose } from "../../lib/window";
 import { backend, H, ROOT, task, taskFile } from "./testing";
 
@@ -17,6 +17,8 @@ vi.mock("../../lib/settings", () => ({
   getShortcutOverrides: vi.fn(async () => ({})),
   setShortcutOverrides: vi.fn(async () => {}),
   getSites: vi.fn(),
+  getSiteNotes: vi.fn(async () => ({})),
+  setSiteNotes: vi.fn(async () => {}),
   setSites: vi.fn(async () => {}),
   getLogsPath: vi.fn(async () => null),
   setLogsPath: vi.fn(async () => {}),
@@ -799,5 +801,25 @@ describe("task builder: unsaved edits stay until saved or discarded", () => {
     expect(await onClose()).toBe(true);
     expect(saves()).toHaveLength(1);
     await waitFor(() => expect(changeItems()).toHaveLength(0));
+  });
+});
+
+describe("site notes", () => {
+  it("shows one labelled note per site, editable, saved on their own", async () => {
+    vi.mocked(getSiteNotes).mockResolvedValue({ "kith.com": "Can drop late" });
+    backend({ "n.csv": taskFile([task(), task({ site: "shop.topps.com" })]) });
+    await openFile("n.csv");
+    const note = (await screen.findByLabelText("kith.com")) as HTMLTextAreaElement;
+    expect(note.value).toBe("Can drop late");
+    // A site without a note starts as a compact button.
+    fireEvent.click(btn("Add note for shop.topps.com"));
+    fireEvent.change(screen.getByLabelText("shop.topps.com"), { target: { value: "Line 1\nLine 2" } });
+    await waitFor(() =>
+      expect(setSiteNotes).toHaveBeenLastCalledWith({ "kith.com": "Can drop late", "shop.topps.com": "Line 1\nLine 2" }),
+    );
+    // Not part of the file: it isn't unsaved.
+    expect(status()).not.toMatch(/Unsaved/);
+    fireEvent.change(note, { target: { value: "" } });
+    await waitFor(() => expect(setSiteNotes).toHaveBeenLastCalledWith({ "shop.topps.com": "Line 1\nLine 2" }));
   });
 });
