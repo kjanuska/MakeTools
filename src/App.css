@@ -138,8 +138,9 @@ button:disabled {
   margin-bottom: 6px;
 }
 
-.file-list-head > span:first-child {
+.file-list-head > .file-search {
   flex: 1;
+  min-width: 0;
 }
 
 .file-new {

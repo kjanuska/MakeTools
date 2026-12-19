@@ -621,6 +621,7 @@ export default function App() {
       )}
       {!settingsOpen && !logsOpen && (
       <FileList
+        key={mod.id}
         dir={dir}
         files={list.files}
         columns={mod.columns}
