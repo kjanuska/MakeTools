@@ -137,4 +137,19 @@ describe("Dropdown", () => {
     fireEvent.keyDown(screen.getByLabelText("Search options"), { key: "Enter" });
     expect(onChange).toHaveBeenCalledWith("b");
   });
+
+  it("matches the search against searchText when an option has it", () => {
+    const { trigger } = setup({
+      searchable: true,
+      options: [
+        { value: "a", label: "A (2 items)", searchText: "A" },
+        { value: "b", label: "B (1 item)", searchText: "B" },
+      ],
+    });
+    fireEvent.click(trigger);
+    fireEvent.change(screen.getByLabelText("Search options"), { target: { value: "item" } });
+    expect(screen.queryAllByRole("option")).toEqual([]);
+    fireEvent.change(screen.getByLabelText("Search options"), { target: { value: "b" } });
+    expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual(["B (1 item)"]);
+  });
 });

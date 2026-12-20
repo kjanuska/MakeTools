@@ -24,6 +24,8 @@ export interface DropdownOption {
   value: string;
   label: string;
   disabled?: boolean;
+  /** What the search box matches instead of the label (e.g. the name without a count). */
+  searchText?: string;
 }
 
 interface Props
@@ -64,7 +66,7 @@ export function Dropdown({
 
   const shown = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return q ? options.filter((o) => o.label.toLowerCase().includes(q)) : options;
+    return q ? options.filter((o) => (o.searchText ?? o.label).toLowerCase().includes(q)) : options;
   }, [options, query]);
   const selected = options.find((o) => o.value === value);
 

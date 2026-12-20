@@ -151,6 +151,34 @@ describe("task builder", () => {
     ]);
   });
 
+  it("searches the Profile Group list by group name; re-picking the group keeps uneven counts", async () => {
+    backend({ "b.csv": taskFile([task(), task({ name: "2", input: "other", proxy: "us" })]) });
+    await openFile("b.csv");
+    fireEvent.click(btn("Tasks per profile…"));
+    set("25 / 2 tasks", "3");
+    const trigger = screen.getByLabelText("Profile Group");
+    fireEvent.click(trigger);
+    const search = screen.getByLabelText("Search options");
+    expect(document.activeElement).toBe(search);
+    const list = () => within(document.getElementById(trigger.getAttribute("aria-controls")!)!);
+    const labels = () => list().queryAllByRole("option").map((o) => o.textContent);
+    expect(labels()).toEqual(["5 (1 profile)", "25 (3 profiles)"]);
+    // The count text isn't searched.
+    fireEvent.change(search, { target: { value: " PROF " } });
+    expect(labels()).toEqual([]);
+    expect(screen.getByText("No matches")).toBeTruthy();
+    fireEvent.change(search, { target: { value: "25" } });
+    expect(labels()).toEqual(["25 (3 profiles)"]);
+    expect(list().getByRole("option", { name: "25 (3 profiles)" }).getAttribute("aria-selected")).toBe("true");
+    // Re-picking the selected group only closes the menu.
+    fireEvent.keyDown(search, { key: "Enter" });
+    expect(screen.queryByRole("listbox")).toBeNull();
+    expect(field("25 / 2 tasks").value).toBe("3");
+    // Picking another group spreads the total evenly over it.
+    pickOption(trigger, "5");
+    expect(trigger.textContent).toContain("5 (1 profile)");
+  });
+
   it("builds a whole file: review, apply as an unsaved change, then save", async () => {
     const { disk, saves } = backend({ "b.csv": taskFile([task()]) });
     await openFile("b.csv");

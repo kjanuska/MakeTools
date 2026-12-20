@@ -425,9 +425,10 @@ function GroupEditor({
   const groupOptions: DropdownOption[] = groups.map((g) => ({
     value: g,
     label: `${g} (${plural(ctx.profileGroups.get(g)?.length ?? 0, "profile", "profiles")})`,
+    searchText: g,
   }));
   if (!groups.includes(group.profileGroup)) {
-    groupOptions.unshift({ value: group.profileGroup, label: group.profileGroup || "Pick…" });
+    groupOptions.unshift({ value: group.profileGroup, label: group.profileGroup || "Pick…", searchText: group.profileGroup });
   }
   const pickGroup = (name: string) => {
     const names = ctx.profileGroups.get(name) ?? [];
@@ -446,6 +447,7 @@ function GroupEditor({
           <span id={`${groupLabelId}`}>Profile Group</span>
           <Dropdown
             aria-labelledby={groupLabelId}
+            searchable
             value={group.profileGroup}
             options={groupOptions}
             onChange={pickGroup}
