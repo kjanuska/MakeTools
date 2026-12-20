@@ -185,7 +185,7 @@ The user doesn't edit tasks one row at a time. They think of a task file as a **
   - Rows that can't be counted (`ALL` in an unknown group, or an empty profileName) are flagged.
 - **The builder:**
   - The builder has two numbered steps: 1 Profiles, 2 Inputs. Each profile group, the inputs and each split sit in their own card.
-  - **Profile groups:** pick the group, then fill in the **Total tasks** field, which is highlighted and spread evenly. Tasks can also be set per profile. The grand total is shown under the groups.
+  - **Profile groups:** pick the group (the list is searchable), then fill in the **Total tasks** field, which is highlighted and spread evenly. Tasks can also be set per profile. The grand total is shown under the groups.
   - **Inputs:** each input has a % and, under its row, its own **splits** (2026-12-11, at the user's request; this replaced step 3 "Splits for every input" and the per-input "Custom splits…" dialog):
     - A line `▸ Splits for "<input>"` opens and collapses a card per field (name, hint, % list). Collapsed, it sums the splits up in one line, e.g. "Proxy Group: resi1 50%, resi2 50% · Mode: preload · …".
     - With several inputs, the panels start collapsed. A lone input's panel starts open, and a newly added input's opens so it can be filled in.
@@ -239,4 +239,4 @@ Every dropdown in the app (grid cells, the "Add part…" list, Bulk edit's Field
 - Keys: **Alt+Down**, **Space** or **Enter** open it; letters jump to a matching option; Up/Down move and **Enter** picks; **Esc** closes without changing the value.
 - In a grid cell, **Up/Down and Enter on a closed dropdown move to the next/previous row** (as in other cells); use **Alt+Down** or **Space** to open it. While it's open, those keys stay in the menu. Enter opens it only where there's no row to move to.
 - Picking the value already set changes nothing. A value not in the list shows as "(current)".
-- The component has an optional search box (`searchable`) for the Profile Group picker (KJ-3); it isn't turned on yet. The `<datalist>` suggestion lists on text cells are unchanged.
+- The component has an optional search box (`searchable`), used by the builder's Profile Group picker: it opens focused, filters the groups by name (trimmed, case-insensitive, the profile counts aren't searched) and shows "No matches" when nothing fits; Up/Down and Enter work from the search box, Esc or an outside click closes it, and the query clears on close. An option can set `searchText` to be matched instead of its label. The `<datalist>` suggestion lists on text cells are unchanged.
