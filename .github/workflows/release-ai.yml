@@ -1,0 +1,95 @@
+name: Release (AI notes)
+
+# One-click release from GitHub: Actions -> "Release (AI notes)" -> Run workflow.
+# Claude writes the in-app summary + release notes from what changed since the
+# last release, then this triggers the existing release.yml with those values.
+
+on:
+  workflow_dispatch:
+    inputs:
+      draft:
+        description: "Leave a draft (review the notes before users get the update)"
+        type: boolean
+        default: true
+      skip_tests:
+        description: "Skip npm test in the release build"
+        type: boolean
+        default: false
+      guidance:
+        description: "Optional hint for the notes (e.g. 'focus on the new splash screen')"
+        type: string
+        required: false
+
+concurrency: release-notes
+
+jobs:
+  notes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: write        # to trigger release.yml
+      id-token: write       # claude-code-action auth
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0    # full history + tags, to diff against the last release
+
+      - name: Find what changed since the last release
+        id: range
+        run: |
+          COMMIT=$(git rev-parse HEAD)
+          LAST=$(gh release list --exclude-drafts --limit 1 --json tagName -q '.[0].tagName' || true)
+          if [ -n "$LAST" ] && git rev-parse -q --verify "refs/tags/$LAST" >/dev/null; then
+            RANGE="$LAST..$COMMIT"
+          else
+            RANGE="$COMMIT"
+          fi
+          echo "commit=$COMMIT" >> "$GITHUB_OUTPUT"
+          echo "range=$RANGE"   >> "$GITHUB_OUTPUT"
+          echo "last=${LAST:-none}" >> "$GITHUB_OUTPUT"
+          mkdir -p .release
+
+      - name: Write release notes with Claude
+        uses: anthropics/claude-code-action@v1
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          claude_args: '--allowedTools "Bash(git log:*),Bash(git show:*),Bash(git diff:*),Bash(gh pr list:*),Bash(gh pr view:*),Read,Write"'
+          prompt: |
+            You are writing release notes for MakeTools, a desktop app (Tauri).
+            Last release tag: ${{ steps.range.outputs.last }}
+            Commit range to describe: ${{ steps.range.outputs.range }}
+            Extra guidance from the maintainer (may be empty): ${{ inputs.guidance }}
+
+            1. Look at what changed: `git log --no-merges --format='%h %s%n%b' ${{ steps.range.outputs.range }}`,
+               and merged PR titles/descriptions via `gh pr list --state merged` / `gh pr view` where useful.
+            2. Write `.release/summary.txt`: the in-app update prompt.
+               - 1 to 5 lines, one bullet per line, no leading "-" or "*".
+               - Plain language for end users, about what they'll notice. No PR numbers, file names or internal jargon.
+               - Skip pure refactors, CI, tests and dependency bumps unless they fix something users saw.
+            3. Write `.release/notes.md`: the full GitHub release notes in Markdown.
+               - Sections as needed: "New", "Improved", "Fixed", "Other". Omit empty sections.
+               - Can be more detailed and may reference PRs (#123).
+            Write only those two files. Don't change anything else in the repo.
+
+      - name: Trigger the release build
+        run: |
+          test -s .release/summary.txt || { echo "Claude didn't write .release/summary.txt"; exit 1; }
+          {
+            echo "### In-app summary"; echo; sed 's/^/- /' .release/summary.txt; echo
+            echo "### Release notes"; echo; cat .release/notes.md 2>/dev/null || echo "_(none, release.yml falls back to commit subjects)_"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          jq -n \
+            --arg commit "${{ steps.range.outputs.commit }}" \
+            --rawfile summary .release/summary.txt \
+            --arg notes "$(cat .release/notes.md 2>/dev/null)" \
+            --arg draft "${{ inputs.draft }}" \
+            --arg skip_tests "${{ inputs.skip_tests }}" \
+            '{commit:$commit, summary:$summary, notes:$notes, draft:$draft, skip_tests:$skip_tests}' \
+          | gh workflow run release.yml --ref main --json
+
+          echo "Started release.yml for ${{ steps.range.outputs.commit }} (draft=${{ inputs.draft }})." >> "$GITHUB_STEP_SUMMARY"
