@@ -253,23 +253,32 @@ describe("task builder", () => {
     expect(btn("Save").disabled).toBe(false);
   });
 
-  it("shares can be entered as numbers of tasks, and switching changes nothing", async () => {
+  it("each share shows its % and its tasks, and editing one updates the other", async () => {
     backend({ "b.csv": taskFile([task(), task({ name: "2", input: "other", proxy: "us" })]) });
     await openFile("b.csv");
-    const mode = screen.getByLabelText("Enter shares as") as HTMLSelectElement;
-    fireEvent.change(mode, { target: { value: "tasks" } });
+    expect(screen.queryByLabelText("Enter shares as")).toBeNull();
     expect(field("Input 1 tasks").value).toBe("3");
     expect(field("Input 2 tasks").value).toBe("1");
+    expect(field("Input 1 %").value).toBe("75");
     expect(status()).not.toContain("Unsaved changes");
-    // Typed counts that don't add up to the total (4) are an error in tasks.
     set("Input 1 tasks", "2");
-    expect(btn("Save").disabled).toBe(true);
-    expect(screen.getByText("Input tasks must add up to the total tasks.")).toBeTruthy();
-    expect(screen.getByText("Total 3 of 4 tasks (must be 4)")).toBeTruthy();
-    set("Input 2 tasks", "2");
-    expect(btn("Save").disabled).toBe(false);
-    fireEvent.change(mode, { target: { value: "percent" } });
     expect(field("Input 1 %").value).toBe("50");
+    expect(btn("Save").disabled).toBe(true);
+    expect(screen.getByText("Input %s must add up to 100.")).toBeTruthy();
+    expect(screen.getByText("Total 75% · 3 of 4 tasks (must be 100%)")).toBeTruthy();
+    set("Input 2 %", "50");
+    expect(field("Input 2 tasks").value).toBe("2");
+    expect(btn("Save").disabled).toBe(false);
+  });
+
+  it("the tasks box is empty and disabled with nothing to count from", async () => {
+    backend({ "b.csv": taskFile([task(), task({ name: "2", input: "other", proxy: "us" })]) });
+    await openFile("b.csv");
+    set("Input 1 %", "60");
+    set("Total tasks for 25", "0");
+    expect(field("Input 1 tasks").disabled).toBe(true);
+    expect(field("Input 1 tasks").value).toBe("");
+    expect(field("Input 1 %").disabled).toBe(false);
   });
 
   it("Ctrl+S saves the build too", async () => {
@@ -509,14 +518,14 @@ describe("task builder: lists", () => {
     fireEvent.click(btn("Add Mode for input 1"));
     fireEvent.click(btn("Add Mode for input 1"));
     expect([1, 2, 3].map((i) => field(`Mode for input 1 ${i} %`).value)).toEqual(["33.33", "33.33", "33.33"]);
-    expect(screen.getAllByText("Total 100%").length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/^Total 100%/).length).toBeGreaterThan(0);
     fireEvent.click(btn("Remove Mode for input 1 3"));
     expect([1, 2].map((i) => field(`Mode for input 1 ${i} %`).value)).toEqual(["50", "50"]);
     // Unticked: the %s stay and can be typed.
     fireEvent.click(even);
     expect(field("Mode for input 1 1 %").disabled).toBe(false);
     set("Mode for input 1 1 %", "75");
-    expect(screen.getByText("Total 125% (must be 100%)")).toBeTruthy();
+    expect(screen.getByText(/^Total 125% .*must be 100%/)).toBeTruthy();
   });
 
   it("unticking Distribute evenly puts back the %s from before it was ticked", async () => {
@@ -546,7 +555,7 @@ describe("task builder: lists", () => {
     fireEvent.click(even());
     // The "us" row gets its 33.33 back; the added row keeps its 50.
     expect([1, 2].map(pct)).toEqual(["33.33", "50"]);
-    expect(screen.getByText("Total 83.33% (must be 100%)")).toBeTruthy();
+    expect(screen.getByText(/^Total 83.33% .*must be 100%/)).toBeTruthy();
   });
 
   it("an uneven split from the file starts unticked", async () => {

@@ -215,7 +215,7 @@ describe("generateRows", () => {
     expect(inputTaskCounts({ ...p, inputs })).toEqual(typed);
     expect(countToPercent(5, 0)).toBeNaN();
     expect(countToPercent(NaN, 10)).toBeNaN();
-    expect(planErrors({ ...p, inputs: inputs.slice(0, 2) }, CTX, true)).toContain("Input tasks must add up to the total tasks.");
+    expect(planErrors({ ...p, inputs: inputs.slice(0, 2) }, CTX)).toContain("Input %s must add up to 100.");
   });
 
   it("the user's example: exact totals per profile, input, proxy group and mode", () => {
