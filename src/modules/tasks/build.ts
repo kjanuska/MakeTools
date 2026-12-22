@@ -494,7 +494,7 @@ export function valueError(field: TaskField, value: string, ctx: TaskContext): s
 const sumsTo100 = (percents: readonly number[]) =>
   Math.abs(percents.reduce((a, b) => a + b, 0) - 100) < PERCENT_EPSILON;
 
-function splitErrors(field: SplitField, split: Split, where: string, ctx: TaskContext, tasks = false): string[] {
+function splitErrors(field: SplitField, split: Split, where: string, ctx: TaskContext): string[] {
   const errors: string[] = [];
   const name = FIELD_LABELS[field];
   if (split.length === 0) errors.push(`${where}: ${name} needs at least one value.`);
@@ -504,16 +504,16 @@ function splitErrors(field: SplitField, split: Split, where: string, ctx: TaskCo
     if (msg) errors.push(`${where}: ${name} "${p.value}" ${msg}.`);
     if (seen.has(p.value)) errors.push(`${where}: ${name} "${p.value}" is listed twice.`);
     seen.add(p.value);
-    if (!(p.percent >= 0)) errors.push(`${where}: ${name} "${p.value}" needs ${tasks ? "tasks" : "a %"} of 0 or more.`);
+    if (!(p.percent >= 0)) errors.push(`${where}: ${name} "${p.value}" needs a % of 0 or more.`);
   }
   if (split.length && !sumsTo100(split.map((p) => p.percent))) {
-    errors.push(`${where}: ${name} ${tasks ? "tasks must add up to the input's tasks" : "%s must add up to 100"}.`);
+    errors.push(`${where}: ${name} %s must add up to 100.`);
   }
   return errors;
 }
 
 /** Everything that stops a plan from being applied. Empty = OK. */
-export function planErrors(plan: BuildPlan, ctx: TaskContext, tasks = false): string[] {
+export function planErrors(plan: BuildPlan, ctx: TaskContext): string[] {
   const errors: string[] = [];
   if (plan.groups.length === 0) errors.push("Add a profile group.");
   const groupsSeen = new Set<string>();
@@ -541,14 +541,14 @@ export function planErrors(plan: BuildPlan, ctx: TaskContext, tasks = false): st
     if (msg) errors.push(`Input "${i.input}" ${msg}.`);
     if (inputsSeen.has(text)) errors.push(`Input "${text}" is listed twice.`);
     inputsSeen.add(text);
-    if (!(i.percent >= 0)) errors.push(`Input "${i.input}" needs ${tasks ? "tasks" : "a %"} of 0 or more.`);
+    if (!(i.percent >= 0)) errors.push(`Input "${i.input}" needs a % of 0 or more.`);
   }
   if (plan.inputs.length && !sumsTo100(plan.inputs.map((i) => i.percent))) {
-    errors.push(tasks ? "Input tasks must add up to the total tasks." : "Input %s must add up to 100.");
+    errors.push("Input %s must add up to 100.");
   }
 
   for (const i of plan.inputs) {
-    for (const f of SPLIT_FIELDS) errors.push(...splitErrors(f, i.splits[f], `Input "${i.input}"`, ctx, tasks));
+    for (const f of SPLIT_FIELDS) errors.push(...splitErrors(f, i.splits[f], `Input "${i.input}"`, ctx));
   }
   return errors;
 }
