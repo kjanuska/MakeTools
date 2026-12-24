@@ -1,6 +1,6 @@
 // Counts shown next to each file in the file list (profiles, tasks, proxies,
 // accounts), instead of the file size.
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { readText, type FileEntry } from "../lib/fs";
 
 /** A count in the file list: the number, and what it counts for the tooltip. */
@@ -46,12 +46,15 @@ export function useDiskCounts(
     }
   }, [files, enabled]);
 
-  const result = new Map<string, number>();
-  for (const f of files ?? []) {
-    const c = counts.get(f.path);
-    if (c && c.key === fileKey(f)) result.set(f.path, c.n);
-  }
-  return result;
+  // Same Map until the files or counts change, so callers can memoize on it.
+  return useMemo(() => {
+    const result = new Map<string, number>();
+    for (const f of files ?? []) {
+      const c = counts.get(f.path);
+      if (c && c.key === fileKey(f)) result.set(f.path, c.n);
+    }
+    return result;
+  }, [files, counts]);
 }
 
 /**

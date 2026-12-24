@@ -16,6 +16,20 @@ export const BREAKDOWN_LABELS: Record<BreakdownField, string> = {
   delay: "Delay (ms)",
 };
 
+/** Accounts per account group name; a group missing from the map has no known count (loading, missing or unreadable). */
+export type AccountCounts = ReadonlyMap<string, number>;
+
+/**
+ * Tasks per account as `N:1`, at most one decimal and no trailing `.0`. `–` when
+ * the account count is unknown or 0; `<0.1:1` when it's above 0 but would round to 0.
+ */
+export function formatRatio(tasks: number, accounts: number | undefined): string {
+  if (accounts === undefined || !Number.isFinite(accounts) || accounts <= 0 || !Number.isFinite(tasks)) return "–";
+  const r = tasks / accounts;
+  if (r > 0 && Math.round(r * 10) === 0) return "<0.1:1";
+  return `${Math.round(r * 10) / 10}:1`;
+}
+
 type Counts = { value: string; count: number }[];
 
 const share = (n: number, total: number) => (total ? `${Math.round((n * 1000) / total) / 10}%` : "–");
@@ -42,6 +56,15 @@ function sameCounts(a: Breakdown, b: Breakdown): boolean {
   return key(a) === key(b);
 }
 
+function AccountCells({ n, tasks }: { n: number | undefined; tasks: number }) {
+  return (
+    <>
+      <td className="num">{n === undefined ? "–" : n}</td>
+      <td className="num">{formatRatio(tasks, n)}</td>
+    </>
+  );
+}
+
 /**
  * One field's counts as a table: value, tasks and share, with a total row.
  * With `before`, the tasks column becomes "Now" and "New", and changed
@@ -53,14 +76,29 @@ function CountsTable({
   total,
   label,
   valueHeader,
+  accounts,
 }: {
   counts: Counts;
   before?: Counts;
   total: number;
   label: string;
   valueHeader: string;
+  /** Adds Accounts and Tasks : account columns; the account count of a value, undefined if unknown. */
+  accounts?: (value: string) => number | undefined;
 }) {
   const rows = merged(counts, before);
+  // Groups the build drops (new count 0) don't count towards the totals.
+  const used = rows.filter((c) => c.count > 0 || !before);
+  const accountsTotal = (() => {
+    if (!accounts) return undefined;
+    let n = 0;
+    for (const c of used) {
+      const a = c.value === "" ? undefined : accounts(c.value);
+      if (a === undefined) return undefined;
+      n += a;
+    }
+    return n;
+  })();
   return (
     <table className="breakdown" aria-label={label}>
       <colgroup>
@@ -68,6 +106,8 @@ function CountsTable({
         {before && <col className="num-col" />}
         <col className="num-col" />
         <col className="num-col" />
+        {accounts && <col className="num-col" />}
+        {accounts && <col className="num-col wide" />}
       </colgroup>
       <thead>
         <tr>
@@ -83,6 +123,16 @@ function CountsTable({
           <th scope="col" className="num">
             Share
           </th>
+          {accounts && (
+            <th scope="col" className="num">
+              Accounts
+            </th>
+          )}
+          {accounts && (
+            <th scope="col" className="num">
+              Tasks : account
+            </th>
+          )}
         </tr>
       </thead>
       <tbody>
@@ -96,6 +146,7 @@ function CountsTable({
               {before && <td className="num muted">{c.was}</td>}
               <td className={changed ? "num changed-num" : "num"}>{c.count}</td>
               <td className="num muted">{share(c.count, total)}</td>
+              {accounts && <AccountCells n={c.value === "" ? undefined : accounts(c.value)} tasks={c.count} />}
             </tr>
           );
         })}
@@ -107,6 +158,7 @@ function CountsTable({
             {before && <td className="num">{sumOf(before)}</td>}
             <td className="num">{sumOf(counts)}</td>
             <td className="num muted">{total ? "100%" : "–"}</td>
+            {accounts && <AccountCells n={accountsTotal} tasks={sumOf(counts)} />}
           </tr>
         </tfoot>
       )}
@@ -114,7 +166,16 @@ function CountsTable({
   );
 }
 
-export function BreakdownView({ b: after, before }: { b: Breakdown; before?: Breakdown }) {
+export function BreakdownView({
+  b: after,
+  before,
+  accountCounts,
+}: {
+  b: Breakdown;
+  before?: Breakdown;
+  /** Accounts per account group; without it the Account Groups card has no account columns. */
+  accountCounts?: AccountCounts;
+}) {
   // Rows that can't be counted are a property of the file, not of a build.
   const unknown = before ? before.unknownRows : after.unknownRows;
   const was = before && !sameCounts(before, after) ? before : undefined;
@@ -146,6 +207,7 @@ export function BreakdownView({ b: after, before }: { b: Breakdown; before?: Bre
               total={b.total}
               label={BREAKDOWN_LABELS[f]}
               valueHeader={FIELD_LABELS[f]}
+              accounts={f === "accountGroup" ? (g) => accountCounts?.get(g) : undefined}
             />
             {f === "profileGroup" &&
               b.by.profileGroup.map(({ value, count }) => (

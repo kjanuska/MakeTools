@@ -592,6 +592,15 @@ describe("task builder: lists", () => {
   });
 });
 
+describe("account counts in the counts", () => {
+  it("shows accounts and tasks per account without visiting the Accounts tab", async () => {
+    backend({ "n.csv": taskFile([task(), task()]) });
+    await openFile("n.csv");
+    await waitFor(() => expect(table("Account Groups")).toEqual([["example", "6", "100%", "1", "6:1"]]));
+    expect(headers("Account Groups")).toEqual(["Account Group", "Tasks", "Share", "Accounts", "Tasks : account"]);
+  });
+});
+
 describe("task builder: after saving", () => {
   it("keeps showing each input's own split after Save", async () => {
     const { saves } = backend({ "c.csv": taskFile([task({ name: "1" }), task({ name: "1", input: "cards" })]) });

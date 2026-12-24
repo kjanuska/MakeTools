@@ -6,7 +6,7 @@ import { ModuleIcon } from "./components/ModuleIcon";
 import { recordCount, TableOverview } from "./components/table/TableOverview";
 import { TaskFileView } from "./modules/tasks/TaskFileView";
 import { askSaveDiscardCancel, confirmAction, pickFolder, showMessage } from "./lib/dialogs";
-import { accountsOf, parseAccounts } from "./lib/formats/accounts";
+import { accountsOf, oddLines, parseAccounts } from "./lib/formats/accounts";
 import { countProxies, parseProxies } from "./lib/formats/proxies";
 import type { FileEntry, LogFileEntry } from "./lib/fs";
 import { MODULES, type ModuleId } from "./lib/modules";
@@ -45,7 +45,7 @@ import { ProxyFileView } from "./modules/proxies/ProxyFileView";
 import { ProxyStore } from "./modules/proxies/store";
 import { LogList, LogsHome, LogsSettings, LogView } from "./modules/logs/LogsViews";
 import { LogStore, useLogFiles } from "./modules/logs/store";
-import { buildTaskContext, contextKey } from "./modules/tasks/context";
+import { baseName, buildTaskContext, contextKey } from "./modules/tasks/context";
 import { renameSiteEverywhere, siteUsage, usedSites } from "./modules/tasks/sites";
 import { TaskStore } from "./modules/tasks/store";
 import { entryTotals, makeTaskUI } from "./modules/tasks/ui";
@@ -65,6 +65,11 @@ import { useUpdater } from "./shell/useUpdater";
 
 const folderOf = (id: ModuleId) => MODULES.find((m) => m.id === id)!.folder;
 
+/** Every non-empty line of an account file (unlike the Accounts module's count, also lines in an unknown format). */
+const countAccountLines = (text: string) => {
+  const doc = parseAccounts(text);
+  return accountsOf(doc).length + oddLines(doc).length;
+};
 const countAccountText = (text: string) => accountsOf(parseAccounts(text)).length;
 const countProxyText = (text: string) => countProxies(parseProxies(text));
 const formatCount = (n: number) => n.toLocaleString("en-US");
@@ -117,6 +122,11 @@ export default function App() {
   const updater = useUpdater(() => resolveUnsaved("updating"));
   // Counts in the file list. Proxy and account files are read once their module is shown.
   const accountCounts = useDiskCounts(folders.accounts.files, countAccountText, moduleId === "accounts");
+  const accountLineCounts = useDiskCounts(folders.accounts.files, countAccountLines, moduleId === "tasks");
+  const accountGroupCounts = useMemo(
+    () => new Map([...accountLineCounts].map(([path, n]) => [baseName(path.split(/[\\/]/).pop() ?? path), n])),
+    [accountLineCounts],
+  );
   const proxyDiskCounts = useDiskCounts(folders.proxies.files, countProxyText, moduleId === "proxies");
   const countProxyEntry = useTextCounter(countProxyText);
 
@@ -574,6 +584,7 @@ export default function App() {
         onBack={() => setSelected(null)}
         highlightId={highlight}
         siteNotes={siteNotes ?? null}
+        accountCounts={accountGroupCounts}
         onSiteNote={changeSiteNote}
       />
     ) : (
