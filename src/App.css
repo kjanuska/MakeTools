@@ -810,6 +810,19 @@ button.link {
   width: 64px;
 }
 
+.breakdown .num-col.wide {
+  width: 72px;
+}
+
+/* Long column labels (Tasks : account) wrap instead of being cut off. */
+.breakdown thead th.num {
+  white-space: normal;
+  vertical-align: bottom;
+  line-height: 1.2;
+  padding-left: 4px;
+  padding-right: 4px;
+}
+
 .breakdown th,
 .breakdown td {
   padding: 3px 8px;

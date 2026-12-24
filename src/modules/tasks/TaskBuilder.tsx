@@ -9,7 +9,7 @@ import { Cell } from "../../components/table/cells";
 import type { CellType, TableUI } from "../../components/table/types";
 import { TASK_COL as C, TASK_FIELDS } from "../../lib/formats/tasks";
 import { MODE_PARTS, splitMode } from "../../lib/rules/tasks";
-import { BreakdownView } from "./BreakdownView";
+import { BreakdownView, type AccountCounts } from "./BreakdownView";
 import { SizePicker } from "./SizePicker";
 import { DEFAULT_SIZE } from "./sizes";
 import "./tasks.css";
@@ -58,6 +58,8 @@ interface Props {
   ui: TableUI<TaskContext>;
   /** The file's counts now. */
   before: Breakdown;
+  /** Accounts per account group name. */
+  accountCounts?: AccountCounts;
   /** Called whenever the plan or what it gives changes. */
   onDraft?: (draft: BuildDraft) => void;
 }
@@ -498,7 +500,7 @@ function GroupEditor({
   );
 }
 
-export function TaskBuilder({ initial, actionsSlot, ctx, ui, before, onDraft }: Props) {
+export function TaskBuilder({ initial, actionsSlot, ctx, ui, before, accountCounts, onDraft }: Props) {
   const [plan, setPlan] = useState<BuildPlan>(initial);
   const setSplits = (k: number, splits: InputPlan["splits"]) =>
     setPlan((p) => ({ ...p, inputs: p.inputs.map((x, j) => (j === k ? { ...x, splits } : x)) }));
@@ -647,11 +649,11 @@ export function TaskBuilder({ initial, actionsSlot, ctx, ui, before, onDraft }: 
       <section className="task-counts">
         <h3>Tasks</h3>
         {after ? (
-          <BreakdownView b={after} before={before} />
+          <BreakdownView b={after} before={before} accountCounts={accountCounts} />
         ) : (
           <>
             <p className="muted">Fix the problems to see what the build gives. The file now:</p>
-            <BreakdownView b={before} />
+            <BreakdownView b={before} accountCounts={accountCounts} />
           </>
         )}
       </section>

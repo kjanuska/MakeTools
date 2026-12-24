@@ -12,7 +12,7 @@ import type { BackupEntry, FileEntry } from "../../lib/fs";
 import { useShortcutsRef, type ActionId } from "../../lib/shortcuts";
 import { isRecord } from "../../lib/table/ops";
 import type { ConfirmOverwrite } from "../../lib/table/store";
-import { BreakdownView } from "./BreakdownView";
+import { BreakdownView, type AccountCounts } from "./BreakdownView";
 import { breakdown, inferPlan } from "./build";
 import type { TaskContext } from "./schema";
 import type { TaskStore } from "./store";
@@ -33,6 +33,8 @@ interface Props {
   /** Notes per site; null while loading or if they couldn't be loaded (then they can't be edited). */
   siteNotes?: Record<string, string> | null;
   onSiteNote?: (site: string, note: string) => void;
+  /** Accounts per account group name (missing: not known yet). */
+  accountCounts?: AccountCounts;
 }
 
 type View = "tasks" | "raw";
@@ -230,7 +232,7 @@ export function TaskFileView(props: Props) {
       ) : readOnly ? (
         <>
           {sitesNotes}
-          <BreakdownView b={summary} />
+          <BreakdownView b={summary} accountCounts={props.accountCounts} />
         </>
       ) : (
         <>
@@ -244,6 +246,7 @@ export function TaskFileView(props: Props) {
           ctx={ctx}
           ui={ui}
           before={summary}
+          accountCounts={props.accountCounts}
           onDraft={(d) =>
             // A draft while the plan differs from the file's and has something to save (or problems to fix).
             store.setDraft(
