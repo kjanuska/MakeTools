@@ -105,7 +105,9 @@ function PartsCell<Ctx>(props: CellProps<Ctx> & { type: Extract<CellType<Ctx>, {
   useEffect(() => {
     if (!open) return;
     const close = (e: MouseEvent) => {
-      if (!boxRef.current?.contains(e.target as Node)) setOpen(false);
+      const t = e.target as Element;
+      // The "Add part…" menu is portaled to document.body, but it belongs to this editor.
+      if (!boxRef.current?.contains(t) && !t.closest?.(".dropdown-menu")) setOpen(false);
     };
     document.addEventListener("mousedown", close);
     return () => document.removeEventListener("mousedown", close);
