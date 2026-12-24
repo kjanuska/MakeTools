@@ -8,7 +8,8 @@ export function pickOption(trigger: HTMLElement, valueOrLabel: string) {
   const option =
     [...list.querySelectorAll<HTMLElement>('[role="option"]')].find((o) => o.dataset.value === valueOrLabel) ??
     within(list).getByRole("option", { name: valueOrLabel });
-  fireEvent.click(option);
+  fireEvent.mouseDown(option);
+  if (option.isConnected) fireEvent.click(option);
 }
 
 /** The labels of a Dropdown's options, in order (opens the menu and closes it again). */

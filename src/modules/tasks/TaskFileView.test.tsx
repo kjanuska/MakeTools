@@ -337,6 +337,22 @@ describe("task builder: field editors", () => {
     expect(disk.get(`${ROOT}\\task\\b.csv`)).toBe(taskFile([task({ name: "1", mode: "stuckwait" })]));
   });
 
+  it("mode: removing the last part then adding one by mouse keeps the editor open and saves", async () => {
+    const { disk, saves } = backend({ "b.csv": taskFile([task({ name: "1", mode: "preload" })]) });
+    await openFile("b.csv");
+    const label = "Mode for input 1 1";
+    fireEvent.click(screen.getByLabelText(label));
+    const editor = screen.getByRole("dialog", { name: `Edit ${label}` });
+    fireEvent.click(within(editor).getByRole("button", { name: "Remove preload" }));
+    pickOption(within(editor).getByLabelText("Add part"), "wait");
+    expect(screen.getByRole("dialog", { name: `Edit ${label}` })).toBeTruthy();
+    fireEvent.mouseDown(document.body);
+    expect(screen.queryByRole("dialog", { name: `Edit ${label}` })).toBeNull();
+    fireEvent.click(btn("Save"));
+    await waitFor(() => expect(saves()).toHaveLength(1));
+    expect(disk.get(`${ROOT}\\task\\b.csv`)).toBe(taskFile([task({ name: "1", mode: "wait" })]));
+  });
+
   it("mode offers every part", async () => {
     backend({ "b.csv": taskFile([task()]) });
     await openFile("b.csv");
