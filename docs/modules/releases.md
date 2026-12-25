@@ -34,5 +34,19 @@ Clicking a file opens the normal task file view (builder, Raw rows, validation, 
 
 Releases stays highlighted in the sidebar while the file is open (the release page is "under" it). Clicking Tasks or another module leaves the file; clicking Releases goes back to the list; Settings and back brings the open file back. Opening a file from the Unsaved changes panel switches to its module as usual.
 
-## Editing across sites (placeholder)
-Editing a release's files together. Not built yet.
+## Editing across sites
+The **Edit across sites** panel on the release page changes one setting in all the release's task files at once (code: `editAcrossSites.ts`, `EditAcrossSites.tsx`).
+
+- **Setting:** Input, Size, Color, Mode, Proxy Group, Account Group, Cart Quantity or Delay (ms), named as in the builder. Sites, profile groups and profiles can't be changed here.
+- **Current value:** one value found on the chosen sites' rows, or "All values".
+- **New value:** the builder's own editors (dropdown for proxy/account groups, size picker, mode parts, number fields, text for input and color). An input is cleaned (trimmed) like the builder does.
+- **Sites:** a checkbox per site in the release's files, all checked by default.
+
+**Scope is per row:** a row changes when its site is checked and (All values, or its value is exactly the current value). A file with several sites only has the checked sites' rows changed. Sizes match as whole strings (`9&9.5&10` is one value, not three sizes); non-numeric sizes like `random` work the same. Rows already at the new value aren't counted or changed. `ALL` profile rows stay single rows.
+
+**Preview:** before applying, the panel says how many tasks (rows) in how many files will change. The new value is checked with the builder's `valueError`; an error is shown and Apply is disabled. Files that can't be changed are listed with the reason: missing from the task folder, couldn't be read, not loaded yet, header doesn't match (read-only), or "it has unsaved builder changes with problems; fix them first".
+
+**Applying** makes ordinary unsaved edits (they show under Unsaved changes; Save, Save all and Discard work as usual, with the usual validation and backups). The release summary shows the new values right away.
+- A file **without a builder draft** gets its matching rows changed (`updateRows`); untouched rows stay the same objects.
+- A file **with a valid builder draft**: Save writes the draft's rows over the file, so changing the file's rows would be lost. Instead the draft's rows are edited, the plan is rebuilt from them (`inferPlan`), and the draft is replaced (`TaskStore.replaceDraft`, which tells listeners and bumps the draft epoch so an open or re-opened builder starts from the new plan). Other draft edits stay. If the rebuilt plan doesn't give the same counts as the edited rows, or has problems, the file is skipped with a reason rather than risk losing edits.
+- Changing a value to one the file already uses merges in the plan (the shares add up).

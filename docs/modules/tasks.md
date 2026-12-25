@@ -244,4 +244,4 @@ Every dropdown in the app (grid cells, the "Add part…" list, Bulk edit's Field
 
 ## Releases
 
-Task files can be grouped into named **releases** (for example "9am"); see [releases.md](releases.md). Renaming or deleting a task file updates the release it is in.
+Task files can be grouped into named **releases** (for example "9am"); see [releases.md](releases.md). Renaming or deleting a task file updates the release it is in. A release can also change one setting (input, size, color, mode, proxy/account group, cart quantity, delay) across its files as unsaved edits; a file with a builder draft is changed through the draft (`TaskStore.replaceDraft`), so Save keeps the edit.

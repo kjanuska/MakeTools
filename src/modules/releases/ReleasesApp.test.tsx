@@ -53,6 +53,9 @@ function backend(files: Record<string, string>) {
         disk.set(args.to, disk.get(args.from)!);
         disk.delete(args.from);
         return null;
+      case "save_text":
+        disk.set(args.path, args.text);
+        return null;
       case "delete_file":
         disk.delete(args.path);
         return null;
@@ -203,5 +206,74 @@ describe("release view: summaries and opening files", () => {
     fireEvent.click(await files().findByRole("button", { name: fileItem("a.csv") }));
     expect(await screen.findByRole("button", { name: "← All task files" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: /Back to 9am/ })).toBeNull();
+  });
+});
+
+describe("release view: edit across sites", () => {
+  beforeEach(() => {
+    // Saving checks that sites, proxy and account groups exist.
+    vi.mocked(getSites).mockResolvedValue(["kith.com", "dtlr.com"]);
+    disk.set(`${ROOT}\\profile\\25.csv`, PROFILES);
+    disk.set(`${ROOT}\\proxy\\wealth.txt`, "1.2.3.4:80\n");
+    disk.set(`${ROOT}\\account\\example.txt`, "a:b\n");
+  });
+  const openRelease = async () => {
+    render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: "Releases" }));
+    fireEvent.click(await screen.findByRole("button", { name: /^9am/ }));
+    return within(await screen.findByRole("region", { name: "Edit across sites" }));
+  };
+  const pick = async (panel: ReturnType<typeof within>, label: string, option: string | RegExp) => {
+    fireEvent.click(panel.getByRole("combobox", { name: label }));
+    fireEvent.click(await screen.findByRole("option", { name: option }));
+  };
+  const changes = () => within(screen.getByRole("region", { name: "Unsaved changes" }));
+
+  it("previews, applies as unsaved edits, then Save all writes them (only the chosen site)", async () => {
+    const panel = await openRelease();
+    await waitFor(() => expect(panel.getByRole("checkbox", { name: /dtlr.com/ })).toBeTruthy());
+    await pick(panel, "Current value", "box logo -tee");
+    fireEvent.change(panel.getByRole("textbox", { name: "New value" }), { target: { value: "hoodie" } });
+    fireEvent.click(panel.getByRole("checkbox", { name: /dtlr.com/ }));
+    // a.csv has 3 kith rows with "box logo -tee"; b.csv has 1 (kith).
+    await waitFor(() => expect(panel.getByRole("status", { name: "Preview" }).textContent).toContain("Will change 4 tasks in 2 files."));
+    fireEvent.click(panel.getByRole("button", { name: "Apply" }));
+    await waitFor(() => expect(changes().getByText(/a$/)).toBeTruthy());
+    expect(changes().getByText("Unsaved changes (2)", { exact: false })).toBeTruthy();
+    expect((await screen.findByLabelText("Summary of a")).textContent).toContain("Inputs: hoodie, tee");
+    fireEvent.click(changes().getByRole("button", { name: "Save all" }));
+    await waitFor(() => expect(disk.get(`${ROOT}\\task\\a.csv`)).toContain("hoodie"));
+    const lines = disk.get(`${ROOT}\\task\\a.csv`)!.trim().split(/\r?\n/).slice(1);
+    expect(lines.map((l) => l.split(",")[4])).toEqual(["hoodie", "tee", "hoodie", "hoodie"]);
+    expect(changes().getByText("None")).toBeTruthy();
+  });
+
+  it("shows the error and disables Apply for an invalid value; lists files that can't change", async () => {
+    vi.mocked(getReleases).mockResolvedValue([{ id: "r1", name: "9am", files: ["a.csv", "bad.csv", "gone.csv"] }]);
+    disk.set(`${ROOT}\\task\\bad.csv`, "not,the,header\n1,2,3\n");
+    const panel = await openRelease();
+    await pick(panel, "Setting", "Cart Quantity");
+    fireEvent.change(panel.getByRole("spinbutton", { name: "New value" }), { target: { value: "0" } });
+    const preview = panel.getByRole("status", { name: "Preview" });
+    await waitFor(() => expect(preview.textContent).toMatch(/Cart Quantity "0"/));
+    expect((panel.getByRole("button", { name: "Apply" }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(panel.getByRole("spinbutton", { name: "New value" }), { target: { value: "2" } });
+    await waitFor(() => expect(preview.textContent).toContain("Will change 4 tasks in 1 file."));
+    const skipped = within(panel.getByRole("list", { name: "Files that can't be changed" }));
+    expect(skipped.getByText(/bad: .*read-only/)).toBeTruthy();
+    expect(skipped.getByText(/gone: .*missing/)).toBeTruthy();
+  });
+
+  it("Discard on the file drops the applied edit", async () => {
+    const panel = await openRelease();
+    await pick(panel, "Setting", "Delay (ms)");
+    fireEvent.change(panel.getByRole("spinbutton", { name: "New value" }), { target: { value: "100" } });
+    await waitFor(() => expect(panel.getByRole("button", { name: "Apply" }).hasAttribute("disabled")).toBe(false));
+    fireEvent.click(panel.getByRole("button", { name: "Apply" }));
+    fireEvent.click(await changes().findByRole("button", { name: /task\/a/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "Discard changes" }));
+    // Only b's edit is left.
+    await waitFor(() => expect(changes().getByText("Unsaved changes (1)")).toBeTruthy());
+    expect(changes().queryByText(/task\/a$/)).toBeNull();
   });
 });

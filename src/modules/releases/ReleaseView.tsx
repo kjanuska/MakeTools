@@ -7,6 +7,7 @@ import { groupNameOf } from "../../lib/table/fileNames";
 import { isRecord } from "../../lib/table/ops";
 import { useStoreVersion } from "../../lib/table/store";
 import type { TaskStore } from "../tasks/store";
+import { EditAcrossSites } from "./EditAcrossSites";
 import { TaskFilePicker } from "./TaskFilePicker";
 import type { Release } from "./releases";
 import { summarizeFile } from "./summary";
@@ -180,6 +181,14 @@ export function ReleaseView({ api, store, release, taskFiles, onDeleted, onOpenF
           taskFiles={taskFiles}
           onAdd={(files) => api.addFiles(release.id, files)}
           onClose={() => setPicking(false)}
+        />
+      )}
+
+      {release.files.length > 0 && listed && (
+        <EditAcrossSites
+          key={release.id}
+          store={store}
+          files={release.files.map((f) => ({ name: groupNameOf(f), entry: listed?.get(f.toLowerCase()) }))}
         />
       )}
 
