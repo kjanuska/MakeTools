@@ -6,6 +6,12 @@ export function formatSize(bytes: number): string {
 
 const pad = (n: number) => String(n).padStart(2, "0");
 
+/** Local date as `YYYY-MM-DD`. */
+export function formatDate(ms: number): string {
+  const d = new Date(ms);
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
 /** Local time as `YYYY-MM-DD HH:MM:SS`. */
 export function formatDateTime(ms: number): string {
   const d = new Date(ms);

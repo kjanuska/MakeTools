@@ -311,8 +311,11 @@ describe("sites", () => {
     expect(setSites).toHaveBeenLastCalledWith(["eu.kith.com", "shop.topps.com"]);
   });
 
-  it("renaming a site moves its note, without replacing a note already under the new name", async () => {
-    vi.mocked(getSiteNotes).mockResolvedValue({ "kith.com": "Late drops", "shop.topps.com": "Keep me" });
+  it("renaming a site moves its notes and keeps those already under the new name", async () => {
+    vi.mocked(getSiteNotes).mockResolvedValue({
+      "kith.com": [{ id: "1", text: "Late drops", updatedAt: 5 }],
+      "shop.topps.com": [{ id: "2", text: "Keep me", updatedAt: 9 }],
+    });
     backend({ "a.csv": taskFile([task()]) });
     await openTasks();
     fireEvent.click(btn("Settings"));
@@ -321,7 +324,10 @@ describe("sites", () => {
     fireEvent.change(within(sites).getByLabelText("New name for kith.com"), { target: { value: "eu.kith.com" } });
     fireEvent.click(within(sites).getByRole("button", { name: "Save" }));
     await waitFor(() =>
-      expect(setSiteNotes).toHaveBeenLastCalledWith({ "eu.kith.com": "Late drops", "shop.topps.com": "Keep me" }),
+      expect(setSiteNotes).toHaveBeenLastCalledWith({
+        "eu.kith.com": [{ id: "1", text: "Late drops", updatedAt: 5 }],
+        "shop.topps.com": [{ id: "2", text: "Keep me", updatedAt: 9 }],
+      }),
     );
   });
 

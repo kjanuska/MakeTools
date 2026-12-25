@@ -888,21 +888,60 @@ describe("task builder: unsaved edits stay until saved or discarded", () => {
 });
 
 describe("site notes", () => {
-  it("shows one labelled note per site, editable, saved on their own", async () => {
-    vi.mocked(getSiteNotes).mockResolvedValue({ "kith.com": "Can drop late" });
+  const stored = (text: string, id = "1", updatedAt: number | null = null) => ({ id, text, updatedAt });
+
+  it("shows a dated note per entry, several per site, saved on their own", async () => {
+    vi.mocked(getSiteNotes).mockResolvedValue({ "kith.com": [stored("Can drop late")] });
     backend({ "n.csv": taskFile([task(), task({ site: "shop.topps.com" })]) });
     await openFile("n.csv");
-    const note = (await screen.findByLabelText("kith.com")) as HTMLTextAreaElement;
+    const note = (await screen.findByLabelText("Note 1 for kith.com")) as HTMLTextAreaElement;
     expect(note.value).toBe("Can drop late");
-    // A site without a note starts as a compact button.
-    fireEvent.click(btn("Add note for shop.topps.com"));
-    fireEvent.change(screen.getByLabelText("shop.topps.com"), { target: { value: "Line 1\nLine 2" } });
-    await waitFor(() =>
-      expect(setSiteNotes).toHaveBeenLastCalledWith({ "kith.com": "Can drop late", "shop.topps.com": "Line 1\nLine 2" }),
-    );
-    // Not part of the file: it isn't unsaved.
+    expect(screen.getByText("No date")).toBeTruthy();
+    // Focusing without changing the text doesn't date it.
+    fireEvent.focus(note);
+    expect(screen.getByText("No date")).toBeTruthy();
+    fireEvent.click(btn("Add note for kith.com"));
+    const added = screen.getByLabelText("Note 1 for kith.com") as HTMLTextAreaElement;
+    expect(document.activeElement).toBe(added);
+    expect(added.value).toBe("");
+    fireEvent.change(added, { target: { value: "Newer" } });
+    await waitFor(() => expect(setSiteNotes).toHaveBeenCalled());
+    const saved = vi.mocked(setSiteNotes).mock.calls.slice(-1)[0][0];
+    expect(saved["kith.com"].map((n) => n.text)).toEqual(["Newer", "Can drop late"]);
+    expect(typeof saved["kith.com"][0].updatedAt).toBe("number");
     expect(status()).not.toMatch(/Unsaved/);
-    fireEvent.change(note, { target: { value: "" } });
-    await waitFor(() => expect(setSiteNotes).toHaveBeenLastCalledWith({ "shop.topps.com": "Line 1\nLine 2" }));
+  });
+
+  it("editing a note dates only that note and doesn't reorder", async () => {
+    vi.mocked(getSiteNotes).mockResolvedValue({
+      "kith.com": [stored("Newer", "2", 200), stored("Older", "1", 100)],
+    });
+    backend({ "n.csv": taskFile([task()]) });
+    await openFile("n.csv");
+    const older = (await screen.findByLabelText("Note 2 for kith.com")) as HTMLTextAreaElement;
+    fireEvent.change(older, { target: { value: "Older, edited" } });
+    await waitFor(() => expect(setSiteNotes).toHaveBeenCalled());
+    const saved = vi.mocked(setSiteNotes).mock.calls.slice(-1)[0][0]["kith.com"];
+    expect(saved.map((n) => n.id)).toEqual(["2", "1"]);
+    expect(saved[0].updatedAt).toBe(200);
+    expect(saved[1].text).toBe("Older, edited");
+    expect(saved[1].updatedAt).toBeGreaterThan(100);
+  });
+
+  it("asks before deleting a note with text; empty notes go on blur and are never saved", async () => {
+    vi.mocked(getSiteNotes).mockResolvedValue({ "kith.com": [stored("Keep?")] });
+    backend({ "n.csv": taskFile([task()]) });
+    await openFile("n.csv");
+    await screen.findByLabelText("Note 1 for kith.com");
+    vi.mocked(confirmAction).mockResolvedValueOnce(false);
+    fireEvent.click(btn("Delete note 1 for kith.com"));
+    await waitFor(() => expect(confirmAction).toHaveBeenCalled());
+    expect(screen.queryByLabelText("Note 1 for kith.com")).toBeTruthy();
+    fireEvent.click(btn("Delete note 1 for kith.com"));
+    await waitFor(() => expect(screen.queryByLabelText("Note 1 for kith.com")).toBeNull());
+    await waitFor(() => expect(setSiteNotes).toHaveBeenLastCalledWith({}));
+    fireEvent.click(btn("Add note for kith.com"));
+    fireEvent.blur(screen.getByLabelText("Note 1 for kith.com"));
+    expect(screen.queryByLabelText("Note 1 for kith.com")).toBeNull();
   });
 });

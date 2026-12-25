@@ -75,10 +75,12 @@ All rules live in `src/lib/rules/tasks.ts`, using the same engine and one-line-p
 
 ### Site notes
 - Free-text notes per site (e.g. "Complex can drop late", input formatting quirks), shown on a task file's **Tasks** view between the toolbar/status line and "1 Profiles". Not shown in Raw rows.
-- One labelled, multi-line field per distinct site in the file, following the builder's current plan (unsaved edits included); read-only files use their saved rows. A site without a note shows a compact "Add note for <site>" button.
-- Notes are **global per site**, kept in the app's settings (`siteNotes`), so a note shows in every file using the site. They are not in the task CSV, don't mark the file as unsaved, and Discard doesn't touch them.
-- They autosave shortly after typing, and are written before the window closes. If they can't be loaded, they're shown read-only and an error is reported, so existing notes are never overwritten.
-- **Rename** moves the note to the new name (a note already under the new name is kept). **Remove** keeps the note, so it returns if the site is added again.
+- Each distinct site in the file (following the builder's current plan, unsaved edits included; read-only files use their saved rows) has an **Add note** button and any number of notes. Each note has its own multi-line field, date and **Delete** button. New notes go at the top and the new field is focused; editing a note doesn't move it.
+- The date is the local `YYYY-MM-DD` of when the note was created, until its text is changed, then of the last change (full date and time in the tooltip). Focusing a note without changing it doesn't change the date. Notes that existed before dates were added show "No date" until edited.
+- Deleting a note with text asks first. An empty note is removed when its field loses focus, and empty notes are never saved.
+- Notes are **global per site**, kept in the app's settings (`siteNotes`), so they show in every file using the site. They are not in the task CSV, don't mark the file as unsaved, and Discard doesn't touch them.
+- They autosave shortly after typing, and are written before the window closes. If they can't be loaded (or are in an unknown format), they're shown read-only and an error is reported, so existing notes are never overwritten.
+- **Rename** moves all the site's notes to the new name and keeps any already under it (newest first, undated last). **Remove** keeps the notes, so they return if the site is added again.
 
 ### Modes
 A mode is an **ordered list of parts joined with no separator**, e.g. `preload` + `stuck` + `wait` = `preloadstuckwait`.
