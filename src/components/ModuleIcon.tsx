@@ -3,7 +3,7 @@
 import type { ReactElement } from "react";
 import type { ModuleId } from "../lib/modules";
 
-export type TabIconId = ModuleId | "logs" | "settings";
+export type TabIconId = ModuleId | "logs" | "releases" | "settings";
 
 const PATHS: Record<TabIconId, ReactElement> = {
   // A person
@@ -44,6 +44,14 @@ const PATHS: Record<TabIconId, ReactElement> = {
       <path d="M6 2.5h8.5L19 7v14.5H6z" />
       <path d="M14.5 2.5V7H19" />
       <path d="M9 11h7M9 14.5h7M9 18h4" />
+    </>
+  ),
+  // A stack of files
+  releases: (
+    <>
+      <rect x="7" y="2.5" width="14" height="14" rx="2" />
+      <path d="M3 7.5v12a2 2 0 0 0 2 2h12" />
+      <path d="M11 9.5h6" />
     </>
   ),
   // A gear

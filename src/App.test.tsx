@@ -154,7 +154,7 @@ describe("folder selection", () => {
     render(<App />);
     const nav = await screen.findByRole("navigation", { name: "Modules" });
     const tabs = within(nav).getAllByRole("button").map((b) => b.textContent);
-    expect(tabs).toEqual(["Accounts", "Profiles", "Proxies", "Tasks", "Logs", "Settings"]);
+    expect(tabs).toEqual(["Accounts", "Profiles", "Proxies", "Tasks", "Releases", "Logs", "Settings"]);
     expect(document.querySelector(".topbar button")).toBeNull();
 
     const settings = within(nav).getByRole("button", { name: "Settings" });
@@ -193,15 +193,15 @@ describe("modules and file list", () => {
     render(<App />);
     const nav = await screen.findByRole("navigation", { name: "Modules" });
     const tabs = within(nav).getAllByRole("button");
-    expect(tabs.map((t) => t.textContent)).toEqual(["Accounts", "Profiles", "Proxies", "Tasks", "Logs", "Settings"]);
+    expect(tabs.map((t) => t.textContent)).toEqual(["Accounts", "Profiles", "Proxies", "Tasks", "Releases", "Logs", "Settings"]);
     const icons = tabs.map((t) => t.querySelector("svg.module-icon")!);
-    expect(icons.map((i) => i.getAttribute("data-icon"))).toEqual(["accounts", "profiles", "proxies", "tasks", "logs", "settings"]);
+    expect(icons.map((i) => i.getAttribute("data-icon"))).toEqual(["accounts", "profiles", "proxies", "tasks", "releases", "logs", "settings"]);
     for (const i of icons) {
       expect(i.getAttribute("aria-hidden")).toBe("true");
       expect(i.childElementCount).toBeGreaterThan(0);
     }
     // Drawn differently, not one icon repeated.
-    expect(new Set(icons.map((i) => i.innerHTML)).size).toBe(6);
+    expect(new Set(icons.map((i) => i.innerHTML)).size).toBe(7);
     for (const name of ["Accounts", "Profiles", "Proxies", "Tasks"]) {
       expect(within(nav).getByRole("button", { name })).toBeTruthy();
     }

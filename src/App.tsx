@@ -58,6 +58,8 @@ import { SitesSettings } from "./shell/SitesSettings";
 import { UpdateProgressModal } from "./shell/UpdateProgressModal";
 import { UpdateSettings } from "./shell/UpdateSettings";
 import { useDiskCounts, useTextCounter, type FileCount } from "./shell/useFileCounts";
+import { ReleaseList } from "./modules/releases/ReleaseList";
+import { ReleaseView } from "./modules/releases/ReleaseView";
 import { useReleases } from "./modules/releases/useReleases";
 import { plural, useFileMenu } from "./shell/useFileMenu";
 import { useFolders } from "./shell/useFolders";
@@ -97,6 +99,9 @@ export default function App() {
   useEffect(() => {
     setSelectedLog((cur) => (cur && logList.files?.find((f) => f.path === cur.path)) || cur);
   }, [logList.files]);
+  // The Releases tab (no folder of its own, so it isn't one of the MODULES).
+  const [releasesOpen, setReleasesOpen] = useState(false);
+  const [selectedReleaseId, setSelectedReleaseId] = useState<string | null>(null);
   const [savingAll, setSavingAll] = useState(false);
   const [changesMessage, setChangesMessage] = useState<string | null>(null);
   // Row to jump to when a file is opened from the overview search.
@@ -291,6 +296,8 @@ export default function App() {
     refresh: () => (logsOpen ? setLogsVersion((v) => v + 1) : setListVersion((v) => v + 1)),
     find: () => {
       setSettingsOpen(false);
+      // Releases have no search box; Find does nothing there.
+      if (releasesOpen) return;
       if (logsOpen) {
         setFindRequest((n) => n + 1);
         return;
@@ -409,7 +416,17 @@ export default function App() {
     fileMenu.cancelRename();
     if (logsOpen && !settingsOpen) setSelectedLog(null);
     setSettingsOpen(false);
+    setReleasesOpen(false);
     setLogsOpen(true);
+  }
+
+  /** Clicking Releases again goes back to the list; from Settings, the open release comes back. */
+  function selectReleases() {
+    fileMenu.cancelRename();
+    if (releasesOpen && !settingsOpen) setSelectedReleaseId(null);
+    setSettingsOpen(false);
+    setLogsOpen(false);
+    setReleasesOpen(true);
   }
 
   /** Clicking the current module again goes back to its overview. */
@@ -433,12 +450,13 @@ export default function App() {
   function selectModule(id: ModuleId) {
     fileMenu.cancelRename();
     // From Settings, the module that was open comes back as it was (its file stays open).
-    if (settingsOpen && !logsOpen && id === moduleId) {
+    if (settingsOpen && !logsOpen && !releasesOpen && id === moduleId) {
       setSettingsOpen(false);
       return;
     }
     setSettingsOpen(false);
     setLogsOpen(false);
+    setReleasesOpen(false);
     setModuleId(id);
     setSelected(null);
   }
@@ -446,6 +464,7 @@ export default function App() {
   function openFile(file: FileEntry, highlightId?: number) {
     setSettingsOpen(false);
     setLogsOpen(false);
+    setReleasesOpen(false);
     setHighlight(highlightId);
     setSelected(file);
   }
@@ -554,6 +573,22 @@ export default function App() {
         <LogsSettings dir={logsRoot ?? null} onChange={chooseLogsFolder} />
       </SettingsPage>
     );
+  } else if (releasesOpen) {
+    const release = releases.releases?.find((r) => r.id === selectedReleaseId);
+    if (releases.loadError) main = <p className="error">{releases.loadError}</p>;
+    else if (releases.releases === null) main = <p className="muted">Loading releases…</p>;
+    else if (!release) main = <p className="muted">Select a release.</p>;
+    else {
+      main = (
+        <ReleaseView
+          key={release.id}
+          api={releases}
+          release={release}
+          taskFiles={taskFiles}
+          onDeleted={() => setSelectedReleaseId(null)}
+        />
+      );
+    }
   } else if (logsOpen) {
     main = selectedLog ? (
       <LogView key={selectedLog.path} file={selectedLog} store={logStore} findRequest={findRequest} />
@@ -667,13 +702,17 @@ export default function App() {
             <button
               key={m.id}
               className="nav-item"
-              aria-current={!settingsOpen && !logsOpen && m.id === mod.id ? "page" : undefined}
+              aria-current={!settingsOpen && !logsOpen && !releasesOpen && m.id === mod.id ? "page" : undefined}
               onClick={() => selectModule(m.id)}
             >
               <ModuleIcon id={m.id} />
               <span>{m.label}</span>
             </button>
           ))}
+          <button className="nav-item" aria-current={!settingsOpen && releasesOpen ? "page" : undefined} onClick={selectReleases}>
+            <ModuleIcon id="releases" />
+            <span>Releases</span>
+          </button>
           <button className="nav-item" aria-current={!settingsOpen && logsOpen ? "page" : undefined} onClick={selectLogs}>
             <ModuleIcon id="logs" />
             <span>Logs</span>
@@ -707,7 +746,10 @@ export default function App() {
           onRefresh={() => setLogsVersion((v) => v + 1)}
         />
       )}
-      {!settingsOpen && !logsOpen && (
+      {!settingsOpen && releasesOpen && (
+        <ReleaseList api={releases} selectedId={selectedReleaseId} onSelect={setSelectedReleaseId} />
+      )}
+      {!settingsOpen && !logsOpen && !releasesOpen && (
       <FileList
         key={mod.id}
         dir={dir}
