@@ -16,7 +16,8 @@ import { BreakdownView, type AccountCounts } from "./BreakdownView";
 import { breakdown, inferPlan } from "./build";
 import type { TaskContext } from "./schema";
 import type { TaskStore } from "./store";
-import { SiteNotes } from "./SiteNotes";
+import type { SiteNotes } from "../../lib/siteNotes";
+import { SiteNotes as SiteNotesPanel } from "./SiteNotes";
 import { TaskBuilder } from "./TaskBuilder";
 import { confirmAction } from "../../lib/dialogs";
 
@@ -31,8 +32,10 @@ interface Props {
   /** Open the raw rows at this row (from the overview search). */
   highlightId?: number;
   /** Notes per site; null while loading or if they couldn't be loaded (then they can't be edited). */
-  siteNotes?: Record<string, string> | null;
-  onSiteNote?: (site: string, note: string) => void;
+  siteNotes?: SiteNotes | null;
+  onAddSiteNote?: (site: string, id: string) => void;
+  onEditSiteNote?: (site: string, id: string, text: string) => void;
+  onDeleteSiteNote?: (site: string, id: string) => void;
   /** Accounts per account group name (missing: not known yet). */
   accountCounts?: AccountCounts;
 }
@@ -170,10 +173,12 @@ export function TaskFileView(props: Props) {
     ? summary.by.site.map((s) => s.value)
     : (draft?.plan ?? plan).inputs.flatMap((i) => i.splits.site.map((p) => p.value));
   const sitesNotes = (
-    <SiteNotes
+    <SiteNotesPanel
       sites={[...new Set(fileSites.filter((s) => s !== ""))]}
       notes={props.siteNotes ?? null}
-      onChange={props.onSiteNote ?? (() => {})}
+      onAdd={props.onAddSiteNote ?? (() => {})}
+      onEdit={props.onEditSiteNote ?? (() => {})}
+      onDelete={props.onDeleteSiteNote ?? (() => {})}
     />
   );
 

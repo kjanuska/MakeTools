@@ -1,3 +1,4 @@
+import { addNote, deleteNote, editNote, persistableNotes, renameNotes, type SiteNotes } from "./lib/siteNotes";
 import { displayName } from "./lib/table/fileNames";
 import { useEffect, useMemo, useRef, useState } from "react";
 import "./App.css";
@@ -109,7 +110,7 @@ export default function App() {
   // The global site list: undefined while loading, null if never saved (seeded from the task files).
   const [sites, setSites] = useState<string[] | null | undefined>(undefined);
   // Site notes: undefined while loading, null if loading failed (then they're read-only, so nothing is overwritten).
-  const [siteNotes, setSiteNotes] = useState<Record<string, string> | null | undefined>(undefined);
+  const [siteNotes, setSiteNotes] = useState<SiteNotes | null | undefined>(undefined);
   const siteNotesRef = useRef(siteNotes);
   siteNotesRef.current = siteNotes;
   const notesTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -208,25 +209,27 @@ export default function App() {
     clearTimeout(notesTimer.current);
     notesTimer.current = null;
     const notes = siteNotesRef.current;
-    if (notes) saveSiteNotes(notes).catch((e) => setError(`Couldn't save the site notes: ${e}`));
+    if (notes) saveSiteNotes(persistableNotes(notes)).catch((e) => setError(`Couldn't save the site notes: ${e}`));
   }
 
-  function storeSiteNotes(next: Record<string, string>) {
+  function storeSiteNotes(next: SiteNotes) {
     siteNotesRef.current = next;
     setSiteNotes(next);
     if (notesTimer.current !== null) clearTimeout(notesTimer.current);
     notesTimer.current = setTimeout(flushSiteNotes, 500);
   }
 
-  /** Sets (or, when empty, clears) a site's note; saved shortly after the last edit. */
-  function changeSiteNote(site: string, note: string) {
+  /** Applies a change to the notes; saved shortly after the last change. */
+  function updateSiteNotes(change: (notes: SiteNotes) => SiteNotes) {
     const current = siteNotesRef.current;
     if (!current) return;
-    const next = { ...current };
-    if (note === "") delete next[site];
-    else next[site] = note;
-    storeSiteNotes(next);
+    const next = change(current);
+    if (next !== current) storeSiteNotes(next);
   }
+  const addSiteNote = (site: string, id: string) => updateSiteNotes((n) => addNote(n, site, id, Date.now()));
+  const editSiteNote = (site: string, id: string, text: string) =>
+    updateSiteNotes((n) => editNote(n, site, id, text, Date.now()));
+  const deleteSiteNote = (site: string, id: string) => updateSiteNotes((n) => deleteNote(n, site, id));
 
   const sitesRef = useRef(sites);
   sitesRef.current = sites;
@@ -246,11 +249,10 @@ export default function App() {
     if (!ok) return null;
     const next = (sites ?? []).map((s) => (s === from ? to : s));
     updateSites(next);
-    // The note moves with the site, unless the new name already has one (that one stays).
+    // The notes move with the site, together with any already under the new name.
     const notes = siteNotesRef.current;
-    if (notes && notes[from] !== undefined && notes[to] === undefined) {
-      const { [from]: moved, ...rest } = notes;
-      storeSiteNotes({ ...rest, [to]: moved });
+    if (notes && notes[from]) {
+      storeSiteNotes(renameNotes(notes, from, to));
       flushSiteNotes();
     }
     // Check the renamed tasks against the new list right away, before saving them.
@@ -585,7 +587,9 @@ export default function App() {
         highlightId={highlight}
         siteNotes={siteNotes ?? null}
         accountCounts={accountGroupCounts}
-        onSiteNote={changeSiteNote}
+        onAddSiteNote={addSiteNote}
+        onEditSiteNote={editSiteNote}
+        onDeleteSiteNote={deleteSiteNote}
       />
     ) : (
       <AfterFirstPaint key="tasks" label="task files">

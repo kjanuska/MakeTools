@@ -151,17 +151,27 @@ button.link.error {
   display: flex;
   flex-direction: column;
   gap: 2px;
+}
+
+.site-note-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
   flex: 1 1 280px;
   max-width: 480px;
 }
 
-.site-note.site-note-empty {
-  flex: 0 0 auto;
+.site-note-head,
+.site-note-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 0.9em;
 }
 
-.site-note label {
-  font-weight: 600;
-  font-size: 0.9em;
+.site-note-meta {
+  opacity: 0.8;
 }
 
 .site-note textarea {
