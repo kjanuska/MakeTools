@@ -912,6 +912,22 @@ describe("site notes", () => {
     expect(status()).not.toMatch(/Unsaved/);
   });
 
+  it("editing a note dates only that note and doesn't reorder", async () => {
+    vi.mocked(getSiteNotes).mockResolvedValue({
+      "kith.com": [stored("Newer", "2", 200), stored("Older", "1", 100)],
+    });
+    backend({ "n.csv": taskFile([task()]) });
+    await openFile("n.csv");
+    const older = (await screen.findByLabelText("Note 2 for kith.com")) as HTMLTextAreaElement;
+    fireEvent.change(older, { target: { value: "Older, edited" } });
+    await waitFor(() => expect(setSiteNotes).toHaveBeenCalled());
+    const saved = vi.mocked(setSiteNotes).mock.calls.slice(-1)[0][0]["kith.com"];
+    expect(saved.map((n) => n.id)).toEqual(["2", "1"]);
+    expect(saved[0].updatedAt).toBe(200);
+    expect(saved[1].text).toBe("Older, edited");
+    expect(saved[1].updatedAt).toBeGreaterThan(100);
+  });
+
   it("asks before deleting a note with text; empty notes go on blur and are never saved", async () => {
     vi.mocked(getSiteNotes).mockResolvedValue({ "kith.com": [stored("Keep?")] });
     backend({ "n.csv": taskFile([task()]) });
