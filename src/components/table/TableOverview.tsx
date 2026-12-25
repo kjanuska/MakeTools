@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { confirmAction } from "../../lib/dialogs";
 import type { FileEntry } from "../../lib/fs";
-import { copyName, groupNameError, groupNameOf } from "../../lib/table/fileNames";
+import { copyName, fileNameFor, groupNameError, groupNameOf } from "../../lib/table/fileNames";
 import { copyTableFile, createTableFile, deleteTableFile, renameTableFile } from "../../lib/table/fileOps";
 import { isRecord } from "../../lib/table/ops";
 import { useStoreVersion, type DocEntry, type TableStore } from "../../lib/table/store";
@@ -18,6 +18,9 @@ interface Props<Ctx> {
   onFilesChanged: () => void;
   /** Focuses the search box whenever this number changes (the Find shortcut). */
   findRequest?: number;
+  /** A file was renamed (old and new file names) or deleted. Pass only where other data follows file names (task files). */
+  onFileRenamed?: (from: string, to: string) => void;
+  onFileDeleted?: (fileName: string) => void;
 }
 
 type Action = { kind: "rename" | "copy"; file: FileEntry; name: string };
@@ -36,7 +39,7 @@ function statusOf(entry: DocEntry | undefined, loadError: string | undefined): {
   return { text: parts.length ? parts.join(" · ") : "OK", bad: !entry.doc.headerOk || entry.errorCount > 0 };
 }
 
-export function TableOverview<Ctx>({ files, dir, store, ui, onOpen, onFilesChanged, findRequest = 0 }: Props<Ctx>) {
+export function TableOverview<Ctx>({ files, dir, store, ui, onOpen, onFilesChanged, findRequest = 0, onFileRenamed, onFileDeleted }: Props<Ctx>) {
   useStoreVersion(store);
   const ctx = store.getContext();
   const { file: fileLabel } = ui.schema.labels;
@@ -94,7 +97,10 @@ export function TableOverview<Ctx>({ files, dir, store, ui, onOpen, onFilesChang
         `Rename ${fileLabel}`,
       );
       if (!ok) return;
-      await run(`Renamed ${from} to ${name}.`, () => renameTableFile(store, file, dir, name), () => setAction(null));
+      await run(`Renamed ${from} to ${name}.`, () => renameTableFile(store, file, dir, name), () => {
+        onFileRenamed?.(file.name, fileNameFor(name));
+        setAction(null);
+      });
     } else {
       await run(`Copied ${from} to ${name}.`, () => copyTableFile(file, dir, name), () => setAction(null));
     }
@@ -107,7 +113,7 @@ export function TableOverview<Ctx>({ files, dir, store, ui, onOpen, onFilesChang
       `Delete ${fileLabel}`,
     );
     if (!ok) return;
-    await run(`Deleted ${fileLabel} ${name}.`, () => deleteTableFile(store, file));
+    await run(`Deleted ${fileLabel} ${name}.`, () => deleteTableFile(store, file), () => onFileDeleted?.(file.name));
   }
 
   const q = query.trim().toLowerCase();

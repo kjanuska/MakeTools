@@ -241,3 +241,7 @@ Every dropdown in the app (grid cells, the "Add part…" list, Bulk edit's Field
 - In a grid cell, **Up/Down and Enter on a closed dropdown move to the next/previous row** (as in other cells); use **Alt+Down** or **Space** to open it. While it's open, those keys stay in the menu. Enter opens it only where there's no row to move to.
 - Picking the value already set changes nothing. A value not in the list shows as "(current)".
 - The component has an optional search box (`searchable`), used by the builder's Profile Group picker: it opens focused, filters the groups by name (trimmed, case-insensitive, the profile counts aren't searched) and shows "No matches" when nothing fits; Up/Down and Enter work from the search box, Esc or an outside click closes it, and the query clears on close. An option can set `searchText` to be matched instead of its label. The `<datalist>` suggestion lists on text cells are unchanged.
+
+## Releases
+
+Task files can be grouped into named **releases** (for example "9am"); see [releases.md](releases.md). Renaming or deleting a task file updates the release it is in. A release can also change one setting (input, size, color, mode, proxy/account group, cart quantity, delay) across its files as unsaved edits; a file with a builder draft is changed through the draft (`TaskStore.replaceDraft`), so Save keeps the edit.

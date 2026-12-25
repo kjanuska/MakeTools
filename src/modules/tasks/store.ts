@@ -61,6 +61,19 @@ export class TaskStore extends TableStore<TaskContext> {
     if (!current || !current.rows !== !draft.rows) this.pendingChanged(path);
   }
 
+  /**
+   * Replaces the draft from outside the builder (e.g. a release's "edit across sites"). Unlike `setDraft`,
+   * listeners always hear it, and the epoch moves on so an open builder starts again from the new plan.
+   * False if the file isn't a task file with a valid header.
+   */
+  replaceDraft(path: string, draft: TaskDraft): boolean {
+    if (!this.get(path)?.doc.headerOk) return false;
+    this.drafts.set(path, draft);
+    this.epochs.set(path, this.draftEpoch(path) + 1);
+    this.pendingChanged(path);
+    return true;
+  }
+
   /** The plan last saved to this file, if the file still has exactly the rows it gave. */
   savedPlan(path: string, records: readonly (readonly string[])[]): BuildPlan | undefined {
     const saved = this.savedPlans.get(path);

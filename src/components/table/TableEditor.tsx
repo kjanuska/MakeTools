@@ -34,6 +34,8 @@ interface Props<Ctx> {
   /** Every file in the folder, for moving/copying rows. */
   files: FileEntry[];
   onBack: () => void;
+  /** The back button's text (default: "← All <files>"). */
+  backLabel?: string;
   /** Select and scroll to this row once loaded. */
   highlightId?: number;
 }
@@ -57,7 +59,7 @@ type AddTarget = { col: number; rowId: number | null };
 
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
-export function TableEditor<Ctx>({ file, store, ui, confirmOverwrite, onSaved, files, onBack, highlightId }: Props<Ctx>) {
+export function TableEditor<Ctx>({ file, store, ui, confirmOverwrite, onSaved, files, onBack, backLabel, highlightId }: Props<Ctx>) {
   // The rows are drawn once `ready`, so opening a big file shows its toolbar at once.
   const { entry, error: loadError, ready } = useFileLoad(store, file);
   const { schema } = ui;
@@ -220,7 +222,7 @@ export function TableEditor<Ctx>({ file, store, ui, confirmOverwrite, onSaved, f
       <LoadingPanel
         name={displayName(file.name)}
         error={loadError}
-        back={{ label: `← All ${filesLabel}`, onClick: onBack }}
+        back={{ label: backLabel ?? `← All ${filesLabel}`, onClick: onBack }}
       />
     );
   }
@@ -281,7 +283,7 @@ export function TableEditor<Ctx>({ file, store, ui, confirmOverwrite, onSaved, f
   return (
     <div className="table-editor" ref={rootRef}>
       <div className="editor-head">
-        <button onClick={onBack}>← All {filesLabel}</button>
+        <button onClick={onBack}>{backLabel ?? `← All ${filesLabel}`}</button>
         <h2>{displayName(file.name)}</h2>
         <span className="muted">
           {ui.summary(records, ctx)}

@@ -1,5 +1,6 @@
 import { LazyStore } from "@tauri-apps/plugin-store";
 import type { BindingOverrides } from "./shortcuts";
+import type { Release } from "../modules/releases/releases";
 
 const store = new LazyStore("settings.json");
 const MAKEBOT_PATH = "makebotPath";
@@ -57,4 +58,34 @@ export async function getLogsPath(): Promise<string | null> {
 export async function setLogsPath(path: string): Promise<void> {
   await store.set(LOGS_PATH, path);
   await store.save();
+}
+
+const RELEASES = "releases";
+
+/** Releases per Makebot folder path (so another folder's file names never match). */
+type ReleasesByPath = Record<string, unknown>;
+
+/** The releases saved for one Makebot folder; empty if none. Throws if the stored data is unreadable. */
+export async function getReleases(makebotPath: string): Promise<Release[]> {
+  const all = await store.get<ReleasesByPath>(RELEASES);
+  const list = all?.[makebotPath];
+  if (list === undefined) return [];
+  if (!isReleaseList(list)) throw new Error("the saved releases are in an unexpected format");
+  return list;
+}
+
+export async function setReleases(makebotPath: string, releases: readonly Release[]): Promise<void> {
+  const all = (await store.get<ReleasesByPath>(RELEASES)) ?? {};
+  await store.set(RELEASES, { ...all, [makebotPath]: releases.map((r) => ({ ...r, files: [...r.files] })) });
+  await store.save();
+}
+
+function isReleaseList(v: unknown): v is Release[] {
+  return (
+    Array.isArray(v) &&
+    v.every(
+      (r) =>
+        r && typeof r.id === "string" && typeof r.name === "string" && Array.isArray(r.files) && r.files.every((f: unknown) => typeof f === "string"),
+    )
+  );
 }
