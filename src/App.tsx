@@ -58,6 +58,7 @@ import { SitesSettings } from "./shell/SitesSettings";
 import { UpdateProgressModal } from "./shell/UpdateProgressModal";
 import { UpdateSettings } from "./shell/UpdateSettings";
 import { useDiskCounts, useTextCounter, type FileCount } from "./shell/useFileCounts";
+import { useReleases } from "./modules/releases/useReleases";
 import { plural, useFileMenu } from "./shell/useFileMenu";
 import { useFolders } from "./shell/useFolders";
 import { startupReady } from "./shell/startup";
@@ -112,6 +113,14 @@ export default function App() {
   const [siteNotes, setSiteNotes] = useState<Record<string, string> | null | undefined>(undefined);
   const siteNotesRef = useRef(siteNotes);
   siteNotesRef.current = siteNotes;
+  const releases = useReleases(root ?? null);
+  // A failed load (or save) of the releases is shown like the site notes' (edits are blocked on a load error).
+  useEffect(() => {
+    if (releases.loadError) setError(releases.loadError);
+  }, [releases.loadError]);
+  useEffect(() => {
+    if (releases.saveError) setError(releases.saveError);
+  }, [releases.saveError]);
   const notesTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [tasksScanned, setTasksScanned] = useState(false);
   const [profilesScanned, setProfilesScanned] = useState(false);
@@ -416,6 +425,9 @@ export default function App() {
     onSelectedChanged: setSelected,
     onFilesChanged: () => setListVersion((v) => v + 1),
     onCreated: (file) => openFile(file),
+    // Releases hold task file names only.
+    onFileRenamed: moduleId === "tasks" ? releases.fileRenamed : undefined,
+    onFileDeleted: moduleId === "tasks" ? releases.fileDeleted : undefined,
   });
 
   function selectModule(id: ModuleId) {
@@ -597,6 +609,8 @@ export default function App() {
           onOpen={openFile}
           onFilesChanged={() => setListVersion((v) => v + 1)}
           findRequest={findRequest}
+          onFileRenamed={releases.fileRenamed}
+          onFileDeleted={releases.fileDeleted}
         />
       </AfterFirstPaint>
     );

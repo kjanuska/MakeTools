@@ -19,6 +19,8 @@ vi.mock("./lib/settings", () => ({
   getSiteNotes: vi.fn(async () => ({})),
   setSiteNotes: vi.fn(async () => {}),
   setSites: vi.fn(async () => {}),
+  getReleases: vi.fn(async () => []),
+  setReleases: vi.fn(async () => {}),
   getLogsPath: vi.fn(async () => null),
   setLogsPath: vi.fn(async () => {}),
 }));

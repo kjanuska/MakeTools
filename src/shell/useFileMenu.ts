@@ -61,6 +61,9 @@ interface Options {
   onFilesChanged: () => void;
   /** A new file was created (to open it). */
   onCreated: (file: FileEntry) => void;
+  /** A file of this module was renamed (old and new file names) or deleted. Pass only for task files. */
+  onFileRenamed?: (from: string, to: string) => void;
+  onFileDeleted?: (fileName: string) => void;
 }
 
 export function useFileMenu(o: Options) {
@@ -104,6 +107,7 @@ export function useFileMenu(o: Options) {
     const done = await run("Rename", async () => {
       path = await renameTableFile(store ?? { forget: () => {} }, file, o.dir, name, ext);
     });
+    if (done) o.onFileRenamed?.(file.name, fileNameFor(name, ext));
     if (done && o.selectedPath === file.path) o.onSelectedChanged({ ...file, name: fileNameFor(name, ext), path });
   }
 
@@ -122,6 +126,7 @@ export function useFileMenu(o: Options) {
     );
     if (!ok) return;
     const done = await run("Delete", () => deleteTableFile(store ?? { forget: () => {} }, file));
+    if (done) o.onFileDeleted?.(file.name);
     if (done && o.selectedPath === file.path) o.onSelectedChanged(null);
   }
 
