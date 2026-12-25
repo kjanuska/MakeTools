@@ -28,6 +28,8 @@ interface Props {
   onSaved: () => void;
   files: FileEntry[];
   onBack: () => void;
+  /** The back button's text (default "← All task files"; a release's page says "← Back to <release>"). */
+  backLabel?: string;
   /** Open the raw rows at this row (from the overview search). */
   highlightId?: number;
   /** Notes per site; null while loading or if they couldn't be loaded (then they can't be edited). */
@@ -70,6 +72,7 @@ const VIEWS: [View, string][] = [
 
 export function TaskFileView(props: Props) {
   const { file, store, ui, confirmOverwrite, onSaved, onBack, highlightId } = props;
+  const backLabel = props.backLabel ?? "← All task files";
   // The counts and builder are worked out and drawn once `ready`, so the header and toolbar show at once.
   const { entry, error: loadError, ready } = useFileLoad(store, file);
   const [view, setViewState] = useState<View>(highlightId === undefined ? (lastView.get(file.path) ?? "tasks") : "raw");
@@ -130,7 +133,7 @@ export function TaskFileView(props: Props) {
       <LoadingPanel
         name={displayName(file.name)}
         error={loadError}
-        back={{ label: "← All task files", onClick: onBack }}
+        back={{ label: backLabel, onClick: onBack }}
       />
     );
   }
@@ -182,7 +185,7 @@ export function TaskFileView(props: Props) {
       {/* Stays at the top while the builder scrolls: file, tabs, and the Save buttons. */}
       <div className="task-head" ref={setHead}>
         <div className="editor-head">
-          <button onClick={onBack}>← All task files</button>
+          <button onClick={onBack}>{backLabel}</button>
           <h2>{displayName(file.name)}</h2>
           <span className="spacer" />
           <BackupsMenu

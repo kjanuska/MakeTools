@@ -6,6 +6,7 @@ import type { FileEntry } from "../../lib/fs";
 import { getReleases, setReleases } from "../../lib/settings";
 import { ReleaseList } from "./ReleaseList";
 import { ReleaseView } from "./ReleaseView";
+import { TaskStore } from "../tasks/store";
 import { useReleases } from "./useReleases";
 import type { Release } from "./releases";
 
@@ -15,6 +16,7 @@ vi.mock("../../lib/dialogs", () => ({ confirmAction: vi.fn() }));
 const entry = (name: string): FileEntry => ({ name, path: `/t/${name}`, size: 1, modifiedMs: 1 });
 const rel = (id: string, name: string, files: string[] = []): Release => ({ id, name, files });
 
+const store = new TaskStore();
 function Harness({ taskFiles }: { taskFiles: FileEntry[] | null }) {
   const api = useReleases("/mb");
   const [sel, setSel] = useState<string | null>(null);
@@ -22,7 +24,7 @@ function Harness({ taskFiles }: { taskFiles: FileEntry[] | null }) {
   return (
     <>
       <ReleaseList api={api} selectedId={sel} onSelect={setSel} />
-      {release && <ReleaseView key={release.id} api={api} release={release} taskFiles={taskFiles} onDeleted={() => setSel(null)} />}
+      {release && <ReleaseView key={release.id} api={api} store={store} onOpenFile={() => {}} release={release} taskFiles={taskFiles} onDeleted={() => setSel(null)} />}
     </>
   );
 }
@@ -104,7 +106,7 @@ describe("release page", () => {
     expect(screen.queryByText("missing")).toBeNull();
     rerender(<Harness taskFiles={[entry("a.csv")]} />);
     const rows = within(screen.getByRole("list", { name: "Task files" })).getAllByRole("listitem");
-    expect(rows.map((r) => r.textContent)).toEqual(["a Remove", "gone missing Remove"]);
+    expect(rows.map((r) => r.textContent)).toEqual(["a RemoveLoading…", "gone missing Remove"]);
     fireEvent.click(screen.getByRole("button", { name: "Remove gone" }));
     await waitFor(() => expect(saved()).toEqual([rel("a", "9am", ["a.csv"])]));
   });

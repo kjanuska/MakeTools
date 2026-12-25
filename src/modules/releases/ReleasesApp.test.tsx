@@ -76,7 +76,12 @@ beforeEach(() => {
   vi.mocked(getSites).mockResolvedValue([]);
   vi.mocked(getReleases).mockResolvedValue(RELEASES);
   backend({
-    "task\\a.csv": taskFile([task()]),
+    "task\\a.csv": taskFile([
+      task({ site: "kith.com", size: "10" }),
+      task({ site: "dtlr.com", size: "4", input: "tee" }),
+      task({ site: "kith.com", size: "13" }),
+      task({ site: "kith.com", size: "random" }),
+    ]),
     "task\\b.csv": taskFile([task()]),
     "profile\\a.csv": PROFILES,
   });
@@ -142,5 +147,61 @@ describe("Releases sidebar entry", () => {
     fireEvent.click(screen.getByRole("button", { name: "Tasks" }));
     expect(await screen.findByRole("region", { name: "Files" })).toBeTruthy();
     expect(screen.queryByRole("heading", { name: "9am" })).toBeNull();
+  });
+});
+
+describe("release view: summaries and opening files", () => {
+  const openRelease = async () => {
+    render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: "Releases" }));
+    fireEvent.click(await screen.findByRole("button", { name: /^9am/ }));
+    await screen.findByRole("heading", { name: "9am" });
+  };
+  const summary = (name: string) => screen.findByLabelText(`Summary of ${name}`);
+
+  it("shows sites, inputs and the size range (numbers compared as numbers, text kept)", async () => {
+    await openRelease();
+    const a = await summary("a");
+    await waitFor(() => expect(a.textContent).toContain("Sites: kith.com, dtlr.com"));
+    expect(a.textContent).toContain("Inputs: box logo -tee, tee");
+    expect(a.textContent).toContain("Sizes: 4 – 13, random");
+    expect((await summary("b")).textContent).toContain("Sizes: random");
+  });
+
+  it("shows loading, unreadable and wrong-header files as a status, and keeps the missing marker", async () => {
+    vi.mocked(getReleases).mockResolvedValue([
+      { id: "r1", name: "9am", files: ["a.csv", "bad.csv", "gone.csv"] },
+    ]);
+    disk.set(`${ROOT}\\task\\bad.csv`, "not,the,header\n1,2,3\n");
+    await openRelease();
+    expect((await summary("bad")).textContent).toContain("header doesn't match");
+    const gone = screen.getByText("gone").closest("li")!;
+    expect(gone.textContent).toContain("missing");
+    expect(within(gone).queryByLabelText("Summary of gone")).toBeNull();
+    expect(within(gone).getByRole("button", { name: "Remove gone" })).toBeTruthy();
+  });
+
+  it("opens a file in the task file view; Back returns to the release", async () => {
+    await openRelease();
+    fireEvent.click(await screen.findByRole("button", { name: "Open a" }));
+    expect(await screen.findByRole("button", { name: "← Back to 9am" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "← All task files" })).toBeNull();
+    // Releases stays highlighted in the sidebar.
+    expect(screen.getByRole("button", { name: "Releases" }).getAttribute("aria-current")).toBe("page");
+    fireEvent.click(screen.getByRole("tab", { name: "Raw rows" }));
+    expect(await screen.findByRole("button", { name: "← Back to 9am" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "← Back to 9am" }));
+    expect(await screen.findByRole("list", { name: "Task files" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "9am" })).toBeTruthy();
+  });
+
+  it("clicking Tasks while a release file is open leaves it, and the normal back label is unchanged", async () => {
+    await openRelease();
+    fireEvent.click(await screen.findByRole("button", { name: "Open a" }));
+    await screen.findByRole("button", { name: "← Back to 9am" });
+    fireEvent.click(screen.getByRole("button", { name: "Tasks" }));
+    fireEvent.click(await files().findByRole("button", { name: fileItem("a.csv") }));
+    expect(await screen.findByRole("button", { name: "← All task files" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Back to 9am/ })).toBeNull();
   });
 });

@@ -102,6 +102,8 @@ export default function App() {
   // The Releases tab (no folder of its own, so it isn't one of the MODULES).
   const [releasesOpen, setReleasesOpen] = useState(false);
   const [selectedReleaseId, setSelectedReleaseId] = useState<string | null>(null);
+  // A task file opened from the release page: shown in the task file view, Back returns to the release.
+  const [releaseFile, setReleaseFile] = useState<FileEntry | null>(null);
   const [savingAll, setSavingAll] = useState(false);
   const [changesMessage, setChangesMessage] = useState<string | null>(null);
   // Row to jump to when a file is opened from the overview search.
@@ -136,7 +138,7 @@ export default function App() {
   const updater = useUpdater(() => resolveUnsaved("updating"));
   // Counts in the file list. Proxy and account files are read once their module is shown.
   const accountCounts = useDiskCounts(folders.accounts.files, countAccountText, moduleId === "accounts");
-  const accountLineCounts = useDiskCounts(folders.accounts.files, countAccountLines, moduleId === "tasks");
+  const accountLineCounts = useDiskCounts(folders.accounts.files, countAccountLines, moduleId === "tasks" || (releasesOpen && !!releaseFile));
   const accountGroupCounts = useMemo(
     () => new Map([...accountLineCounts].map(([path, n]) => [baseName(path.split(/[\\/]/).pop() ?? path), n])),
     [accountLineCounts],
@@ -414,6 +416,7 @@ export default function App() {
   /** Clicking Logs again goes back to the list; from Settings, the open log comes back. */
   function selectLogs() {
     fileMenu.cancelRename();
+    setReleaseFile(null);
     if (logsOpen && !settingsOpen) setSelectedLog(null);
     setSettingsOpen(false);
     setReleasesOpen(false);
@@ -423,7 +426,10 @@ export default function App() {
   /** Clicking Releases again goes back to the list; from Settings, the open release comes back. */
   function selectReleases() {
     fileMenu.cancelRename();
-    if (releasesOpen && !settingsOpen) setSelectedReleaseId(null);
+    if (releasesOpen && !settingsOpen) {
+      setSelectedReleaseId(null);
+      setReleaseFile(null);
+    }
     setSettingsOpen(false);
     setLogsOpen(false);
     setReleasesOpen(true);
@@ -457,6 +463,7 @@ export default function App() {
     setSettingsOpen(false);
     setLogsOpen(false);
     setReleasesOpen(false);
+    setReleaseFile(null);
     setModuleId(id);
     setSelected(null);
   }
@@ -465,6 +472,7 @@ export default function App() {
     setSettingsOpen(false);
     setLogsOpen(false);
     setReleasesOpen(false);
+    setReleaseFile(null);
     setHighlight(highlightId);
     setSelected(file);
   }
@@ -578,14 +586,37 @@ export default function App() {
     if (releases.loadError) main = <p className="error">{releases.loadError}</p>;
     else if (releases.releases === null) main = <p className="muted">Loading releases…</p>;
     else if (!release) main = <p className="muted">Select a release.</p>;
-    else {
+    else if (releaseFile && release.files.some((f) => f.toLowerCase() === releaseFile.name.toLowerCase())) {
+      // The file opens in the task file view; Back returns to the release.
+      main = (
+        <TaskFileView
+          key={releaseFile.path}
+          file={releaseFile}
+          store={taskStore}
+          ui={taskUI}
+          confirmOverwrite={confirmOverwrite}
+          onSaved={() => setListVersion((v) => v + 1)}
+          files={taskFiles ?? []}
+          onBack={() => setReleaseFile(null)}
+          backLabel={`← Back to ${release.name}`}
+          siteNotes={siteNotes ?? null}
+          accountCounts={accountGroupCounts}
+          onSiteNote={changeSiteNote}
+        />
+      );
+    } else {
       main = (
         <ReleaseView
           key={release.id}
           api={releases}
+          store={taskStore}
           release={release}
           taskFiles={taskFiles}
           onDeleted={() => setSelectedReleaseId(null)}
+          onOpenFile={(f) => {
+            setHighlight(undefined);
+            setReleaseFile(f);
+          }}
         />
       );
     }
@@ -747,7 +778,11 @@ export default function App() {
         />
       )}
       {!settingsOpen && releasesOpen && (
-        <ReleaseList api={releases} selectedId={selectedReleaseId} onSelect={setSelectedReleaseId} />
+        <ReleaseList api={releases} selectedId={selectedReleaseId} onSelect={(id) => {
+            setSelectedReleaseId(id);
+            setReleaseFile(null);
+          }}
+        />
       )}
       {!settingsOpen && !logsOpen && !releasesOpen && (
       <FileList

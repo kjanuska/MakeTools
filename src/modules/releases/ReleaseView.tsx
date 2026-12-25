@@ -1,40 +1,111 @@
 // One release: its name (rename, delete) and its task files, each removable.
-// Step 3 replaces the per-file rows with a summary; keep the rows in FileRow.
-import { useState } from "react";
+// Each file shows its sites, inputs and size range (unsaved builder edits included) and opens in the task file view.
+import { useMemo, useState } from "react";
 import { confirmAction } from "../../lib/dialogs";
 import type { FileEntry } from "../../lib/fs";
 import { groupNameOf } from "../../lib/table/fileNames";
+import { isRecord } from "../../lib/table/ops";
+import { useStoreVersion } from "../../lib/table/store";
+import type { TaskStore } from "../tasks/store";
 import { TaskFilePicker } from "./TaskFilePicker";
 import type { Release } from "./releases";
+import { summarizeFile } from "./summary";
 import type { ReleasesApi } from "./useReleases";
 
 interface Props {
   api: ReleasesApi;
+  /** Every task file is loaded here at startup. */
+  store: TaskStore;
   release: Release;
   /** The task folder's files; null while the listing is loading (then nothing is marked missing). */
   taskFiles: FileEntry[] | null;
   /** The release was deleted. */
   onDeleted: () => void;
+  /** Open a task file (in the task file view; Back returns here). */
+  onOpenFile: (file: FileEntry) => void;
 }
 
-function FileRow({ name, missing, disabled, onRemove }: { name: string; missing: boolean; disabled: boolean; onRemove: () => void }) {
+const listText = (values: string[]) => (values.length ? values.join(", ") : "none");
+
+interface RowProps {
+  name: string;
+  /** The file's entry in the task folder's listing; undefined if it isn't there (or the listing isn't loaded). */
+  entry: FileEntry | undefined;
+  missing: boolean;
+  store: TaskStore;
+  disabled: boolean;
+  onOpen: (file: FileEntry) => void;
+  onRemove: () => void;
+}
+
+function FileRow({ name, entry, missing, store, disabled, onOpen, onRemove }: RowProps) {
+  const shown = groupNameOf(name);
+  const path = entry?.path;
+  const loaded = path ? store.get(path) : undefined;
+  const loadError = path ? store.loadError(path) : undefined;
+  const draft = path ? store.getDraft(path) : undefined;
+  const doc = loaded?.doc;
+  const summary = useMemo(() => {
+    if (!doc || !doc.headerOk) return null;
+    return summarizeFile(
+      doc.rows.filter(isRecord).map((r) => r.values),
+      draft,
+    );
+  }, [doc, draft]);
+
+  let status: React.ReactNode = null;
+  if (!missing && entry) {
+    if (loadError) status = <span className="error">Couldn't read this file: {loadError}</span>;
+    else if (!loaded) status = <span className="muted">Loading…</span>;
+    else if (!loaded.doc.headerOk) {
+      status = <span className="error">The header doesn't match the task format (read-only)</span>;
+    } else if (summary) {
+      status = (
+        <>
+          <span>Sites: {listText(summary.sites)}</span>
+          {" · "}
+          <span>Inputs: {listText(summary.inputs)}</span>
+          {" · "}
+          <span>Sizes: {summary.sizes || "none"}</span>
+          {summary.unsaved && <span className="unsaved"> · Unsaved changes</span>}
+          {summary.draftProblems && (
+            <span className="error"> · Unsaved changes with problems (summary shows the saved rows)</span>
+          )}
+        </>
+      );
+    }
+  }
+
   return (
     <li>
-      <span>{groupNameOf(name)}</span>
+      {entry && !missing ? (
+        <button className="link" aria-label={`Open ${shown}`} onClick={() => onOpen(entry)}>
+          {shown}
+        </button>
+      ) : (
+        <span>{shown}</span>
+      )}
       {missing && <span className="error"> missing</span>}{" "}
-      <button disabled={disabled} aria-label={`Remove ${groupNameOf(name)}`} onClick={onRemove}>
+      <button disabled={disabled} aria-label={`Remove ${shown}`} onClick={onRemove}>
         Remove
       </button>
+      {status && (
+        <div className="release-file-summary" aria-label={`Summary of ${shown}`}>
+          {status}
+        </div>
+      )}
     </li>
   );
 }
 
-export function ReleaseView({ api, release, taskFiles, onDeleted }: Props) {
+export function ReleaseView({ api, store, release, taskFiles, onDeleted, onOpenFile }: Props) {
+  // Re-render when a file loads, changes or is saved.
+  useStoreVersion(store);
   const [renaming, setRenaming] = useState<string | null>(null);
   const [picking, setPicking] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const blocked = api.releases === null;
-  const listed = taskFiles && new Set(taskFiles.map((f) => f.name.toLowerCase()));
+  const listed = taskFiles && new Map(taskFiles.map((f) => [f.name.toLowerCase(), f]));
 
   function submitRename() {
     if (renaming === null) return;
@@ -120,7 +191,10 @@ export function ReleaseView({ api, release, taskFiles, onDeleted }: Props) {
             <FileRow
               key={f}
               name={f}
-              missing={listed !== null && !listed.has(f.toLowerCase())}
+              entry={listed?.get(f.toLowerCase())}
+              missing={!!listed && !listed.has(f.toLowerCase())}
+              store={store}
+              onOpen={onOpenFile}
               disabled={blocked}
               onRemove={() => api.removeFile(release.id, f)}
             />

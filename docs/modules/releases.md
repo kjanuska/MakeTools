@@ -19,8 +19,20 @@ A **release** is a named group of existing task files for one drop (for example 
 ## Persistence
 Releases are saved right away in the app settings, per Makebot folder, so each Makebot folder has its own releases.
 
-## Release summary (placeholder)
-Sites, inputs and size range per release, and opening a task file from a release. Not built yet.
+## The release page
+Each task file in a release shows:
+- its name (click it to open the file), a **Remove** button and the "missing" marker (as above);
+- **Sites** and **Inputs**: the different values in its rows, in the order they first appear;
+- **Sizes**: the numeric range, compared as numbers (4, 9.5, 10, 13 gives "4 – 13"; compound sizes like `9&9.5&10` count each size), followed by any non-numeric sizes as text, never dropped ("4 – 13, random"). A single size shows once ("9").
+
+The summary includes unsaved builder edits ("Unsaved changes" is shown next to it). If the builder's changes have problems, the summary is of the saved rows and says so. No extra file reads happen: every task file is already loaded at startup.
+
+Instead of a summary a file can show: *Loading…* (not scanned yet), *Couldn't read this file: …*, or *The header doesn't match the task format (read-only)*. A missing file shows only "missing".
+
+## Opening a task file from a release
+Clicking a file opens the normal task file view (builder, Raw rows, validation, Save, site notes, account counts). Its back button reads "← Back to <release name>" and returns to the release page. Opening the same file from the Tasks module still says "← All task files".
+
+Releases stays highlighted in the sidebar while the file is open (the release page is "under" it). Clicking Tasks or another module leaves the file; clicking Releases goes back to the list; Settings and back brings the open file back. Opening a file from the Unsaved changes panel switches to its module as usual.
 
 ## Editing across sites (placeholder)
 Editing a release's files together. Not built yet.
