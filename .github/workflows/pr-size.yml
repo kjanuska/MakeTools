@@ -1,0 +1,45 @@
+# Puts a `large-pr` label and a warning on PRs over the limit in
+# scripts/pr-size.sh. It's only a heads-up: the check stays green, so it
+# doesn't block merging and Cyrus doesn't see a CI failure to fix.
+name: PR size
+
+on: pull_request
+
+concurrency:
+  group: pr-size-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  size:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: write
+      issues: write # to create the label
+    steps:
+      # HEAD is the PR merged into its base, so HEAD^1 is the base.
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Count changed lines
+        id: size
+        run: bash scripts/pr-size.sh HEAD^1
+
+      # A failed label must not turn the check red (forks get a read-only token).
+      - name: Update the large-pr label
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          LARGE: ${{ steps.size.outputs.large }}
+        run: |
+          gh label create large-pr --force --color FBCA04 --description "Over the changed-line limit, consider splitting"
+          if [ "$LARGE" = true ]; then
+            gh pr edit "$PR" --add-label large-pr
+          else
+            gh pr edit "$PR" --remove-label large-pr
+          fi
