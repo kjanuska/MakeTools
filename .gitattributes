@@ -10,3 +10,7 @@
 
 # Shell scripts must keep LF so they run on Linux.
 *.sh text eol=lf
+
+# Generated files: collapsed in PR diffs and not counted by scripts/pr-size.sh.
+package-lock.json linguist-generated
+Cargo.lock linguist-generated
