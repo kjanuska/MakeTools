@@ -28,5 +28,8 @@ jobs:
           node-version: 26
 
       - run: npm ci
-      - run: npm run typecheck
-      - run: npm test
+
+      # Checks are defined in one place: scripts/check.sh (typecheck + tests).
+      - name: Checks
+        shell: bash
+        run: bash scripts/check.sh
