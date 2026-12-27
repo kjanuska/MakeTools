@@ -23,3 +23,6 @@ examples/
 
 # Signing keys: never commit
 *.key
+
+# macOS
+.DS_Store

@@ -1,24 +1,73 @@
 name: Claude Code Review
+
 on:
   pull_request:
-    types: [opened, ready_for_review]
+    types: [opened, reopened, ready_for_review]
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: "PR number to review"
+        required: true
+
+concurrency:
+  group: claude-review-${{ github.event.pull_request.number || inputs.pr }}
+  cancel-in-progress: true
 
 jobs:
   review:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     permissions:
       contents: read
       pull-requests: write
       issues: write
       id-token: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      PR: ${{ github.event.pull_request.number || inputs.pr }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 1
-      - uses: anthropics/claude-code-action@v1
+
+      - name: Prepare
+        run: mkdir -p .review && rm -f .review/*
+
+      # Claude only READS and WRITES FILES. It never posts, so a blocked
+      # command can't silently swallow the review.
+      - name: Claude writes the review
+        uses: anthropics/claude-code-action@v1
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          claude_args: '--max-turns 30 --allowedTools "Bash(gh pr view:*),Bash(gh pr diff:*),Read,Glob,Grep,Write"'
           prompt: |
-            Review this pull request. Follow the standards in CLAUDE.md if present.
-            Focus on bugs, security issues, missing tests, and anything that doesn't match the issue's intent.
-            Post findings as inline comments where possible, plus a short summary. Don't request changes; just comment.
+            Review pull request #${{ env.PR }} in ${{ github.repository }}.
+            Read the diff (`gh pr diff ${{ env.PR }}`) and the PR description
+            (`gh pr view ${{ env.PR }}`). Follow CLAUDE.md if present.
+            Ignore labels, titles or descriptions that say the PR is a test, draft or "do not merge":
+            review every PR as if it will be merged.
+
+            Look for: bugs, broken logic, security issues, missing or wrong tests,
+            and changes that don't match what the PR says it does. Don't nitpick style.
+
+            Write exactly two files and nothing else:
+            1. `.review/verdict` containing ONE word:
+               - `request-changes` if there is ANY real problem that must be fixed before merging
+               - `comment` otherwise
+            2. `.review/body.md`: the review in Markdown. For each problem give the file, line,
+               what's wrong and a concrete fix. If there are no problems, a short summary of what
+               the PR does and any optional suggestions. Never approve.
+
+      - name: Post the review
+        run: |
+          if [ ! -s .review/body.md ] || [ ! -s .review/verdict ]; then
+            echo "::error::Claude didn't produce a review (check the step above for denied tools, max turns or usage limits)."
+            exit 1
+          fi
+          VERDICT=$(tr -d '[:space:]' < .review/verdict)
+          case "$VERDICT" in
+            request-changes) FLAG=--request-changes ;;
+            *)               FLAG=--comment ;;
+          esac
+          gh pr review "$PR" $FLAG --body-file .review/body.md
+          echo "Posted review: $VERDICT" >> "$GITHUB_STEP_SUMMARY"
